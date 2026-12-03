@@ -5,12 +5,12 @@ import {
   closeDbForTests,
   createId,
   getSite,
-  insertSiteWithVersion,
   rbacQuery,
   upsertUser,
   updateSiteVisibility,
   rbacTransaction,
 } from "@/lib/db";
+import { insertSiteWithVersion } from "@/lib/publication-service";
 import { ANONYMOUS_TENANT, INIT_TENANT, roleAllows } from "@/lib/rbac";
 
 afterEach(closeDbForTests);
@@ -573,7 +573,7 @@ it("refuses administrative assignment that would orphan a site outside its owner
   expect(await claimSiteAudited(site.id,owner.user.id,{id:createId("audit"),siteId:site.id,versionId:null,action:"claim",editorKind:"admin",actorUserId:null,actorAnonId:null,method:"api",ip:null,userAgent:null})).toBe(false);
   vi.stubEnv("PUBLISH_API_TOKEN","rbac-assign-test");
   try {
-    const response=await assignOwnerRoute(request("",{authorization:"Bearer rbac-assign-test"},{email:owner.user.email}),{params:Promise.resolve({slug:site.slug})});
+    const response=await assignOwnerRoute(request("",{authorization:"Bearer rbac-assign-test"},{email:owner.user.email,reason:"Verified account recovery"}),{params:Promise.resolve({slug:site.slug})});
     expect(response.status).toBe(403);
     expect((await getSite(site.id))?.ownerId).toBeNull();
   } finally { vi.unstubAllEnvs(); }
@@ -661,7 +661,7 @@ it("returns precise tenant errors and skips nonexistent member removal audits", 
     const context = { params: Promise.resolve({ tenantId: "missing" }) };
     expect((await GET(request("", headers), context)).status).toBe(404);
     expect((await PATCH(request("", headers, { name: "Missing" }), context)).status).toBe(404);
-    const body = { id: "duplicate", name: "Tenant", adminUserId: owner.user.id };
+    const body = { slug: "duplicate", name: "Tenant", adminUserId: owner.user.id };
     expect((await POST(request("", headers, body))).status).toBe(201);
     expect((await POST(request("", headers, body))).status).toBe(409);
     const missing = await PUT(request("", headers, { email: "missing@example.com", role: "member" }), { params: Promise.resolve({ tenantId: "init" }) });
@@ -779,7 +779,7 @@ it("version filtering adds no duplicate administrator read audit", async () => {
     const allows = await readableVersionFilter(request(admin.cookie), site);
     expect(auditRead).not.toHaveBeenCalled();
     expect(allows(site.currentVersionId)).toBe(true);
-    const rows = await listAdminLog({ limit: 100, targetId: site.id });
+    const rows = await listAdminLog({ scope: "all", limit: 100, targetId: site.id });
     expect(rows.filter(r => r.action === "site.view")).toHaveLength(1);
   } finally {
     auditRead.mockRestore();

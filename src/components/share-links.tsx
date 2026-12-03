@@ -1,9 +1,10 @@
 "use client";
+import { appFetch, appPath } from "@/lib/app-path";
 import { track } from "@/lib/analytics";
 // Share links: a site can have several, each with its own policy, expiry, people list and view log, and each can be revoked on its own.
 //
 // Share URLs can be retrieved by managers; generated passcodes are shown once.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy, Link2, Loader2, Plus, ShieldAlert } from "lucide-react";
 import { useLocale, useT } from "@/components/locale-provider";
 import PeoplePicker from "@/components/people-picker";
@@ -16,7 +17,7 @@ import {
   shareConflictCode, readListedGrants, readMinted, readShares, relTime, removePerson, shareStateOf,
 } from "@/components/share-model";
 import type { SharePolicy, Visibility } from "@/lib/types";
-import { recordShareLinkCreated } from "@/lib/share-education";
+import { copyShareLink } from "@/lib/share-education";
 
 /** All write routes are cookie-authenticated; the server checks Origin exactly on every one. */
 const writeHeaders = () => ({ "content-type": "application/json", origin: window.location.origin });
@@ -41,7 +42,7 @@ function CopyButton({ value, label, passcode = false }: { value: string; label: 
         void (async () => {
           setFailed(false);
           setDone(false);
-          try { await navigator.clipboard.writeText(value); } catch { setFailed(true); return; }
+          try { if (passcode) await navigator.clipboard.writeText(value); else await copyShareLink(value); } catch { setFailed(true); return; }
           track("share_link_copy", { share_type: "share_link" });
           setDone(true);
           window.setTimeout(() => setDone(false), 1600);
@@ -55,8 +56,9 @@ function CopyButton({ value, label, passcode = false }: { value: string; label: 
   );
 }
 
-export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirtyChange }: {
+export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirtyChange, initialCreating = false }: {
   slug: string;
+  initialCreating?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   visibility: Visibility;
   /** The "switch to private" button in the warning — the visibility dropdown in the upper half is what actually persists it. */
@@ -81,7 +83,7 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
   const [asOf, setAsOf] = useState(0);
 
   // The create form. Defaults to "Signed-in users" — the most common intent, and tighter than public.
-  const [creating, setCreating] = useState(true);
+  const [creating, setCreating] = useState(initialCreating);
   const [policy, setPolicy] = useState<SharePolicy>("login");
   const [mode,setMode] = useState<"view"|"comment"|"edit">("view");
   const [versionId,setVersionId] = useState("");
@@ -91,21 +93,19 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
   const [draftPeople, setDraftPeople] = useState<PickedPerson[]>([]);
   const firstCreateField = useRef<HTMLSelectElement>(null);
 
-  function openCreate() {
-    setCreating(true);
-    requestAnimationFrame(() => firstCreateField.current?.focus());
-  }
+  useLayoutEffect(() => { if (creating) firstCreateField.current?.focus(); }, [creating]);
+  function openCreate() { setCreating(true); }
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/sites/${slug}/shares`, { cache: "no-store" });
+      const res = await appFetch(`/api/sites/${slug}/shares`, { cache: "no-store" });
       const body: unknown = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(errorText(body, t("Failed to load share links")));
       const list = readShares(body);
       setAsOf(Date.now());
       setShares(list);
       window.dispatchEvent(new CustomEvent("artifact:shares-changed", { detail: { slug } }));
-      const versionResponse = await fetch(`/api/sites/${slug}/versions`, {cache:"no-store"});
+      const versionResponse = await appFetch(`/api/sites/${slug}/versions`, {cache:"no-store"});
       if (versionResponse.ok) setVersions((await versionResponse.json()).versions);
       // The people list comes with the list response (every "people" share carries its grants); there is no separate GET to pull.
       setGrants(Object.fromEntries(list.map((s) => [s.id, readListedGrants(s)])));
@@ -129,7 +129,7 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/sites/${slug}/shares`, {
+      const res = await appFetch(`/api/sites/${slug}/shares`, {
         method: "POST",
         headers: writeHeaders(),
         // expiresInDays, not a timestamp — with the wrong field name the API does not complain, it just treats the expiry as unset.
@@ -140,7 +140,6 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
 
       const fresh = readMinted(body, window.location.origin);
       if (!fresh) throw new Error(t("The share was created, but the link could not be read from the response. Revoke it and create a new one."));
-      recordShareLinkCreated();
       const shareId = fresh.shareId;
       setMinted(fresh);
       if (shareId) setHeld((h) => ({ ...h, [shareId]: { url: fresh.url, passcode: fresh.passcode } }));
@@ -167,7 +166,7 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
   }
 
   async function putGrant(shareId: string, person: PickedPerson): Promise<{ pending: boolean }> {
-    const res = await fetch(`/api/sites/${slug}/shares/${shareId}/grants`, {
+    const res = await appFetch(`/api/sites/${slug}/shares/${shareId}/grants`, {
       method: "POST",
       headers: writeHeaders(),
       body: JSON.stringify(person.userId ? { userId: person.userId } : { email: person.email }),
@@ -201,7 +200,7 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
     setSaving(true);
     try {
       // Persist first, then update local state: the other way round produces undiagnosable divergence like "the UI says 30 days, the server still says forever".
-      const res = await fetch(`/api/sites/${slug}/shares/${share.id}`, {
+      const res = await appFetch(`/api/sites/${slug}/shares/${share.id}`, {
         method: "PATCH", headers: writeHeaders(), body: JSON.stringify({ ...patch, expectedRevision: share.revision }),
       });
       const body: unknown = await res.json().catch(() => ({}));
@@ -235,7 +234,7 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
     setSaving(true);
     try {
     setError(null);
-    const res = await fetch(`/api/sites/${slug}/shares/${share.id}`, { method: "DELETE", headers: writeHeaders() });
+    const res = await appFetch(`/api/sites/${slug}/shares/${share.id}`, { method: "DELETE", headers: writeHeaders() });
     if (!res.ok) {
       setError(errorText(await res.json().catch(() => ({})), t("Failed to revoke")));
       return;
@@ -297,7 +296,7 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
 
                 {url ? (
                   <div className="copy-field">
-                    <a className="copy-field-value" href={url} title={url} target="_blank" rel="noopener noreferrer">{url}</a>
+                    <a className="copy-field-value" href={appPath(url)} title={url} target="_blank" rel="noopener noreferrer">{url}</a>
                     <CopyButton value={url} label={t("Copy the link for {label}", { label: linkName(s) })} />
                   </div>
                 ) : (
@@ -306,7 +305,7 @@ export default function ShareLinks({ slug, visibility, onRequestPrivate, onDirty
                 {state === "live" && s.mode !== "view" && url && (
                   <p className="share-hint">
                     {t("This link has its own discussion. Comments from the main discussion and other links are not included.")} {" "}
-                    <a href={shareDiscussionUrl(url)} target="_blank" rel="noopener noreferrer">{t("Open discussion")}</a>
+                    <a href={appPath(shareDiscussionUrl(url))} target="_blank" rel="noopener noreferrer">{t("Open discussion")}</a>
                   </p>
                 )}
                 {/* The passcode issued on a tier switch — likewise shown only this once. */}

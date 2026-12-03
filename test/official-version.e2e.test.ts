@@ -50,7 +50,14 @@ describe.skipIf(!base)("official version browser acceptance", () => {
     await writeFile(path.join(dir, "report.html"), "<!doctype html><html><head><title>Official acceptance</title></head><body><h1>First report</h1><p>The first immutable snapshot.</p></body></html>");
     await mkdir("test-results/official", { recursive: true });
   });
-  afterAll(async () => { await browser?.close(); if (dir) await rm(dir, { recursive: true, force: true }); });
+  afterAll(async () => {
+    if (browser) {
+      // Bound shutdown of the isolated test browser if Chromium's graceful exit stalls.
+      const shutdown = setTimeout(() => browser.process()?.kill("SIGKILL"), 5000);
+      try { await browser.close(); } finally { clearTimeout(shutdown); }
+    }
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
   async function shot(name: string) { await page.screenshot({ path: `test-results/official/${name}.png`, fullPage: true }); }
   async function clickText(text: string) {
     await page.waitForFunction(value => [...document.querySelectorAll("button")].some(b => b.textContent?.trim() === value && !b.disabled), {}, text);
@@ -65,12 +72,12 @@ describe.skipIf(!base)("official version browser acceptance", () => {
   it("keeps upload geometry, cancels without a write, and preserves formal history while latest advances", async () => {
     await page.goto(base!, { waitUntil: "networkidle2" });
     await page.waitForSelector("input[type=file]");
-    const box = await page.$(".hero-upload, .dropzone");
+    const box = await page.$(".home-action-row");
     const before = await box!.boundingBox();
     let writes = 0;
     page.on("request", req => { if (req.method() === "POST" && new URL(req.url()).pathname === "/api/sites") writes++; });
-    const input = await page.$("input[type=file]:not([webkitdirectory])");
-    await input!.uploadFile(path.join(dir, "report.html"));
+    const [chooser] = await Promise.all([page.waitForFileChooser(), page.click("button:has(.home-upload-label)")]);
+    await chooser.accept([path.join(dir, "report.html")]);
     await page.waitForSelector("dialog[open]");
     const during = await box!.boundingBox();
     expect(during!.width).toBe(before!.width);
@@ -79,7 +86,8 @@ describe.skipIf(!base)("official version browser acceptance", () => {
     await page.keyboard.press("Escape");
     await page.waitForSelector("dialog[open]", { hidden: true });
     expect(writes).toBe(0);
-    await input!.uploadFile(path.join(dir, "report.html"));
+    const [retryChooser] = await Promise.all([page.waitForFileChooser(), page.click("button:has(.home-upload-label)")]);
+    await retryChooser.accept([path.join(dir, "report.html")]);
     await page.waitForSelector("dialog[open]");
     await page.click("dialog input[type=checkbox]");
     await Promise.all([page.waitForFunction(() => location.pathname.startsWith("/s/")), page.click("dialog .solid")]);
@@ -170,9 +178,9 @@ describe.skipIf(!base)("official version browser acceptance", () => {
     await shot("historical-editor");
     const downloadSelected = async (expected: string) => {
       await page.click('.editor-bar-right button[aria-label="More"]');
-      await clickText("Download this version (ZIP)");
+      await clickText("Download this version");
       await page.waitForSelector("dialog[open] button[type=submit]");
-      const download = page.waitForResponse(res => res.url().includes(`/api/sites/${slug}/export`));
+      const download = page.waitForResponse(res => res.url().includes(`/api/sites/${slug}/download`));
       await page.click("dialog[open] button[type=submit]");
       const response = await download;
       expect(response.status()).toBe(200);
@@ -301,7 +309,8 @@ describe.skipIf(!base)("official version browser acceptance", () => {
     await page.waitForFunction(selector => document.querySelector(selector)?.textContent?.includes("Official v2"), {}, `${row} .version-choice`);
     expect(new URL(page.url()).pathname).toBe("/me");
     await shot("my-sites-desktop");
-    await page.click(`${row} .version-choice`);
+    // Saving the designation refreshes the row; locate it again if the DOM is replaced.
+    await page.locator(`${row} .version-choice`).click();
     await page.waitForFunction(() => [...document.querySelectorAll('.more-menu:not([hidden]) a')].some(el => el.textContent === "View official version"));
     expect(await page.$eval('.more-menu:not([hidden]) a', el => el.getAttribute("href"))).toContain(fixture.second.versionId);
     await clickText("Remove official designation");
@@ -328,13 +337,17 @@ describe.skipIf(!base)("official version browser acceptance", () => {
     await page.setViewport({ width: 1440, height: 960 });
     await page.goto(`${base}/me?tab=recent`, { waitUntil: "networkidle2" });
     await page.waitForSelector('.site-list:not(.my-sites-list) .site-row');
-    expect(await page.$eval('.site-list .list-header', el => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(5);
+    expect(await page.$eval('.site-list .list-header', el => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(6);
+    expect(await page.$eval(".recent-sites-list .list-header", el => el.textContent)).toContain("Author");
+    expect(await page.$eval(".recent-sites-list .row-author", el => el.textContent?.trim().length)).toBeGreaterThan(0);
     await page.setViewport({ width: 390, height: 844 });
+    expect(await page.$eval(".recent-sites-list .row-author", el => getComputedStyle(el).display)).not.toBe("none");
+    expect(await page.$eval(".recent-sites-list .row-date", el => getComputedStyle(el).display)).not.toBe("none");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.setViewport({ width: 1440, height: 960 });
   }, 60000);
 
-  it("keeps version controls in one toolbar row and confirms against the visible revision", async () => {
+  it("keeps responsive version controls reachable and confirms against the visible revision", async () => {
     await page.setViewport({ width: 1440, height: 960 });
     await page.goto(base!, { waitUntil: "networkidle2" });
     const fixture = await page.evaluate(async () => {
@@ -384,10 +397,35 @@ describe.skipIf(!base)("official version browser acceptance", () => {
     await page.waitForSelector(".official-version-trigger.is-official");
     await page.click('.official-feedback button');
     await shot("compact-official-desktop");
-    for (const width of [820, 390]) {
+    for (const width of [820, 480, 390, 320]) {
       await page.setViewport({ width, height: 844 });
       await page.waitForSelector(".official-version-trigger", { visible: true });
-      expect(await page.$eval(".fs-bar", el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(72);
+      // Height observation and the handle's slide must settle after crossing the row breakpoint.
+      await page.waitForFunction(() => {
+        const bar = document.querySelector(".fs-bar")!.getBoundingClientRect();
+        const handle = document.querySelector(".fs-handle")!.getBoundingClientRect();
+        return Math.abs(handle.top - bar.bottom) < 1;
+      });
+      // At <=480px, metadata and actions occupy separate rows so every control stays reachable.
+      expect(await page.$eval(".fs-bar", el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(width <= 480 ? 112 : 72);
+      const layout = await page.evaluate(() => {
+        const version = document.querySelector(".official-version-trigger")!.getBoundingClientRect();
+        const controls = document.querySelector(".fs-bar .controls")!.getBoundingClientRect();
+        const actions = [...document.querySelectorAll<HTMLElement>(".fs-bar .controls > a, .fs-bar .controls > button")]
+          .filter(el => el.getBoundingClientRect().width > 0);
+        return {
+          versionBottom: version.bottom, controlsTop: controls.top,
+          unreachableActions: actions.flatMap(el => {
+            const r = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return r.left >= 0 && r.right <= innerWidth && r.width > 0 && r.height > 0 && el.contains(hit)
+              ? [] : [{label:el.getAttribute("aria-label") ?? el.textContent, left:r.left, right:r.right, hit:hit?.className, top:r.top}];
+          }),
+        };
+      });
+      if (width <= 480) expect(layout.controlsTop).toBeGreaterThanOrEqual(layout.versionBottom);
+      if (layout.unreachableActions.length) await shot(`blocked-controls-${width}`);
+      expect(layout.unreachableActions, `toolbar actions must remain reachable at ${width}px`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.click(".official-version-trigger");
       const bounds = await page.$eval('.more-menu:not([hidden])', el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right }; });
@@ -395,6 +433,7 @@ describe.skipIf(!base)("official version browser acceptance", () => {
       expect(bounds.right).toBeLessThanOrEqual(width);
       await shot(`compact-menu-${width}`);
       await page.keyboard.press("Escape");
+      await page.waitForSelector('.more-menu:not([hidden])', {hidden:true});
     }
     await page.setViewport({ width: 1440, height: 960 });
     await page.click(".official-version-trigger");

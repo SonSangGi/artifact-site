@@ -2,6 +2,7 @@
 // Server-only: this module reaches the database / object store / secrets, and must never be
 // bundled into a client component. The import is a build-time tripwire (see next.js docs).
 import "server-only";
+import { DEFAULT_INLINE_BODY_MAX_BYTES, DEFAULT_UPLOAD_LIMITS } from "@/lib/upload-contract";
 import path from "node:path";
 
 const projectRoot = process.cwd();
@@ -42,16 +43,20 @@ export const limits = {
   // time. Raising these two numbers before that was dangerous — production was in fact crashed by a
   // large upload (process restart, everyone 503 meanwhile). The numbers and that channel are one
   // package and should not be tuned separately.
-  get maxBytes(): number { return intFromEnv("ARTIFACT_MAX_BYTES", 300 * 1024 * 1024); }, // the whole version
-  get maxFiles(): number { return intFromEnv("ARTIFACT_MAX_FILES", 2000); },
-  get maxFileBytes(): number { return intFromEnv("ARTIFACT_MAX_FILE_BYTES", 250 * 1024 * 1024); }, // a single file
+  get packageJobTimeoutMs(): number { return intFromEnv("ARTIFACT_PACKAGE_JOB_TIMEOUT_MS", 15 * 60_000); },
+  get packageUploadConcurrency(): number { return Math.min(16, Math.max(1, intFromEnv("ARTIFACT_PACKAGE_UPLOAD_CONCURRENCY", 4))); },
+  get archiveReader(): string { return process.env.ARTIFACT_ARCHIVE_READER || "dist-archive/reader"; },
+  get archiveMaxBytes(): number { return intFromEnv("ARTIFACT_ARCHIVE_MAX_BYTES", 100 * 1024 * 1024); },
+  get maxBytes(): number { return intFromEnv("ARTIFACT_MAX_BYTES", DEFAULT_UPLOAD_LIMITS.maxBytes); }, // the whole version
+  get maxFiles(): number { return intFromEnv("ARTIFACT_MAX_FILES", DEFAULT_UPLOAD_LIMITS.maxFiles); },
+  get maxFileBytes(): number { return intFromEnv("ARTIFACT_MAX_FILE_BYTES", DEFAULT_UPLOAD_LIMITS.maxFileBytes); }, // a single file
   /**
    * The line the one-shot upload (the old path, everything into memory) still holds. Anything over
    * it must go through the chunked channel. This is not a "limit" but a "protection": without it, a
    * 300MB multipart would blow up the process during formData parsing — raising the ceiling makes
    * the crash easier, not harder.
    */
-  get inlineUploadMaxBytes(): number { return intFromEnv("ARTIFACT_INLINE_UPLOAD_MAX_BYTES", 24 * 1024 * 1024); },
+  get inlineUploadMaxBytes(): number { return intFromEnv("ARTIFACT_INLINE_UPLOAD_MAX_BYTES", DEFAULT_INLINE_BODY_MAX_BYTES); },
 };
 
 // Per-client token bucket for write routes (create / fork / edit). In-memory by design. In a
@@ -224,9 +229,7 @@ export const config = {
   get convertConcurrency(): number {
     return Math.max(1, intFromEnv("ARTIFACT_CONVERT_CONCURRENCY", 2));
   },
-  /** Canonical public origin, e.g. https://artifacts.example.net. Used to derive the OIDC redirect
-   *  URI and to check Origin on cookie-authenticated writes. Empty falls back to the request origin,
-   *  which is fine locally but should always be set behind a proxy. */
+  /** Canonical public base URL, including the optional build-time path prefix. */
   get publicUrl(): string {
     return (process.env.ARTIFACT_PUBLIC_URL || "").trim().replace(/\/+$/, "");
   },
@@ -238,30 +241,20 @@ export const config = {
     return (process.env.ARTIFACT_ASSISTANT_URL || process.env.ARTIFACT_CLOUDDESK_URL || "").trim().replace(/\/+$/, "");
   },
   /**
-   * Visibility a brand-new site is born with. Two postures:
-   *
-   *   public    open. A link is a link: whoever has it can open it, and it is listed in the home directory. (intranet, internal use)
-   *   private   cautious. The canonical link is a 404 for everyone until the owner explicitly shares it. (public internet)
-   *
-   * `ARTIFACT_DEFAULT_VISIBILITY` decides. Unset, the only thing inferred is "is this a local
-   * checkout": no ARTIFACT_PUBLIC_URL means somebody is running it on their laptop, and defaulting
-   * that to private would make every site invisible the moment they open a clean browser. Any
-   * deployment with a public URL defaults to the cautious posture — an intranet deployment says
-   * `public` explicitly. (This used to sniff a company hostname; a self-hosted product cannot.)
-   *
-   * Only the DEFAULT moves. Once a site's visibility is set, both postures read it the same way
-   * (lib/share.canReadSite), and existing rows are untouched.
+   * New sites default to private, including local deployments. Operators can explicitly
+   * choose another default. Existing visibility values are never migrated.
    */
   get defaultVisibility(): "public" | "unlisted" | "private" {
     const explicit = (process.env.ARTIFACT_DEFAULT_VISIBILITY || "").trim().toLowerCase();
     if (explicit === "public" || explicit === "unlisted" || explicit === "private") return explicit;
-    return this.publicUrl === "" ? "public" : "private";
+    return "private";
   },
   /** OIDC relying-party settings. Endpoints are discovered from the issuer, so only these three
    *  are configured; the redirect URI is derived from publicUrl and must match the IdP whitelist. */
   get oidc(): { issuer: string; clientId: string; clientSecret: string } {
     return {
-      issuer: (process.env.ARTIFACT_OIDC_ISSUER || "").trim().replace(/\/+$/, ""),
+      // Issuer identifiers are exact strings: a provider's trailing slash is significant.
+      issuer: (process.env.ARTIFACT_OIDC_ISSUER || "").trim(),
       clientId: (process.env.ARTIFACT_OIDC_CLIENT_ID || "").trim(),
       clientSecret: (process.env.ARTIFACT_OIDC_CLIENT_SECRET || "").trim(),
     };

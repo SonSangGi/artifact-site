@@ -1,4 +1,5 @@
 "use client";
+import { appPath } from "@/lib/app-path";
 // Header auth affordance. Renders NOTHING while no IdP is configured — an unconfigured deployment
 // should be indistinguishable from the product before identity existed, not show a dead button.
 //
@@ -11,9 +12,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Bell, Check, ChevronDown, ChevronRight, Globe2, LogIn, LogOut, ShieldCheck, User2 } from "lucide-react";
-import { loginHref, resetAuthCache, useAuth } from "@/lib/use-auth";
+import { loginHref, useAuth } from "@/lib/use-auth";
 import { setLocaleCookie, useLocale, useT } from "@/components/locale-provider";
 import { useAuthConfig } from "@/components/auth-config-provider";
+
+import { logoutAuth, refreshAuth } from "@/lib/auth-store";
 
 const AUTH_ARRIVAL_STATE_KEY = "artifact-site:auth-arrival-state";
 
@@ -52,9 +55,10 @@ export default function AuthButton({ variant = "button" }: { variant?: "button" 
   const t = useT();
   const locale = useLocale();
   const path = usePathname();
-  const { user, oidcEnabled, isAdmin, loading } = useAuth();
+  const { user, oidcEnabled, isAdmin, loading, error } = useAuth();
   const { enabled: configured, hasSessionHint } = useAuthConfig();
   const [busy, setBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
   const [open, setOpen] = useState(false);
   const [languageOpen, setLanguageOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -91,14 +95,24 @@ export default function AuthButton({ variant = "button" }: { variant?: "button" 
     };
   }, [open, languageOpen, closeMenu, closeLanguageMenu]);
 
+  const renderSignIn = (animateArrival = false) => (
+    <span className={`auth-chip auth-signin${animateArrival ? " auth-arrival" : ""}`} ref={wrapRef}>
+      <a className={variant === "avatar" ? "primary nav-signin" : "btn"} aria-label={t("Sign in / Sign up")} href={appPath(loginHref())}>
+        <LogIn size={15} aria-hidden="true" /> <span className="auth-signin-label">{t("Sign in / Sign up")}</span>
+      </a>
+    </span>
+  );
+
   if (loading) {
     if (path === "/" && configured && !hasSessionHint && variant === "avatar") {
-      return <span className="auth-slot is-ready is-signed-out"><a className="primary nav-signin" href={loginHref()}><LogIn size={15} aria-hidden="true" /> {t("Sign in / Sign up")}</a></span>;
+      return <span className="auth-slot is-ready is-signed-out">{renderSignIn()}</span>;
     }
     return variant === "avatar"
       ? <span className="auth-slot is-loading" role="status" aria-label={t("Checking account")}><span className="auth-placeholder" /></span>
       : null;
   }
+
+  if (error && !user) return <button type="button" className="btn" onClick={() => void refreshAuth()}>{t("Retry account check")}</button>;
 
   // Keep the server-confirmed sign-in entry usable even if account detection fails offline.
   if (!oidcEnabled && !configured) return variant === "avatar" ? <span className="auth-slot is-empty" aria-hidden="true" /> : null;
@@ -107,13 +121,11 @@ export default function AuthButton({ variant = "button" }: { variant?: "button" 
     return variant === "avatar" ? (
       <AuthArrival key="signed-out" path={path} current="signed-out">{(animateArrival) => (
         <span className={`auth-slot is-ready is-signed-out${animateArrival ? " should-animate" : ""}`}>
-          <a className={`primary nav-signin${animateArrival ? " auth-arrival" : ""}`} href={loginHref()}><LogIn size={15} aria-hidden="true" /> {t("Sign in / Sign up")}</a>
+          {renderSignIn(animateArrival)}
         </span>
       )}</AuthArrival>
     ) : (
-      <a className="btn" href={loginHref()}>
-        <LogIn size={14} /> {t("Sign in / Sign up")}
-      </a>
+      renderSignIn()
     );
   }
 
@@ -141,6 +153,7 @@ export default function AuthButton({ variant = "button" }: { variant?: "button" 
           <Link className="auth-menu-item" role="menuitem" href="/me" onClick={closeMenu}>
             <User2 size={14} /> {t("My sites")}
           </Link>
+          <Link className="auth-menu-item" role="menuitem" href="/me/sharing" onClick={closeMenu}><User2 size={14}/>{t("Sharing preferences")}</Link>
           <Link className="auth-menu-item" role="menuitem" href="/notifications" onClick={closeMenu}>
             <Bell size={14} /> {t("Notification center")}
           </Link>
@@ -167,6 +180,23 @@ export default function AuthButton({ variant = "button" }: { variant?: "button" 
             </Link>
           )}
           <hr className="hairline" />
+          <button type="button" className="auth-menu-item" role="menuitem" disabled={busy}
+            onClick={async () => {
+              const destination = loginHref(undefined, true);
+              setBusy(true);
+              setLogoutError(false);
+              try {
+                await logoutAuth();
+                setAnalyticsUser(null);
+                window.location.replace(destination);
+              } catch {
+                setLogoutError(true);
+                setBusy(false);
+              }
+            }}>
+            <User2 size={14} /> {t("Switch account")}
+          </button>
+          {logoutError && <p role="alert">{t("Could not sign out. Please try again.")}</p>}
           <button
             type="button"
             className="auth-menu-item"
@@ -174,13 +204,16 @@ export default function AuthButton({ variant = "button" }: { variant?: "button" 
             disabled={busy}
             onClick={async () => {
               setBusy(true);
-              // Origin is checked server-side on every cookie-authenticated write, including this one.
-              const response = await fetch("/api/auth/logout", { method: "POST", headers: { origin: window.location.origin } })
-                .catch(() => null);
-              // Clear gtag's identity before unload events, not just the in-memory app state.
-              if (response?.ok) setAnalyticsUser(null);
-              resetAuthCache();
-              window.location.reload();
+              setLogoutError(false);
+              try {
+                await logoutAuth();
+                setAnalyticsUser(null);
+                // Discard cached authenticated pages and avoid restarting OIDC on a protected URL.
+                window.location.replace(new URL(appPath("/"), window.location.origin).href);
+              } catch {
+                setLogoutError(true);
+                setBusy(false);
+              }
             }}
           >
             <LogOut size={14} /> {t("Sign out")}

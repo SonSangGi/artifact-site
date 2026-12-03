@@ -1,4 +1,5 @@
 "use client";
+import { appPath } from "@/lib/app-path";
 import { useEffect, useRef, useState } from "react";
 import ArtifactCover from "@/components/artifact-cover";
 import { previewQueue } from "@/lib/preview-queue";
@@ -10,7 +11,10 @@ export default function ProgressivePreview({ site, src }: { site: SiteSummary; s
   // Removing the active child releases its queue slot and discards stale loading state.
   // Restoring the site mounts a fresh attempt that must pass the dwell and queue again.
   if (site.takenDownAt) return <div className="progressive-preview" data-preview-state="cover"><ArtifactCover site={site} /></div>;
-  return <ActivePreview key={src} site={site} src={src} />;
+  const thumbnailUrl = new URL(src, "https://preview.invalid");
+  thumbnailUrl.searchParams.set("__artifact_thumb", "1");
+  const thumbnailSrc = `${thumbnailUrl.pathname}${thumbnailUrl.search}${thumbnailUrl.hash}`;
+  return <ActivePreview key={thumbnailSrc} site={site} src={thumbnailSrc} />;
 }
 
 function ActivePreview({ site, src }: { site: SiteSummary; src: string }) {
@@ -77,7 +81,7 @@ function ActivePreview({ site, src }: { site: SiteSummary; src: string }) {
   }, [src]);
   return <div ref={host} className="progressive-preview" data-preview-state={state}>
     <ArtifactCover site={site} />
-    {state !== "cover" && <iframe src={src} title={t("{title} preview", { title: site.title })}
+    {state !== "cover" && <iframe src={appPath(src)} title={t("{title} preview", { title: site.title })}
       tabIndex={-1} inert sandbox="" aria-hidden="true"
       style={{ opacity: state === "ready" ? 1 : 0 }}
       onLoad={() => { setState("ready"); host.current?.dispatchEvent(new Event("preview-settled")); }}

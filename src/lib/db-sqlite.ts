@@ -1,3 +1,4 @@
+import { publicDiscoverySql } from "@/lib/sharing-sql";
 import { listSharesQuery } from "@/lib/share-queries";
 import { migrateNumbered } from "@/lib/migrations";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -15,7 +16,7 @@ import { dataPath } from "@/lib/config";
 import type {
   AuditEntry, InsertShareInput, Session, Share, ShareGrant, SharePolicy, ShareRow, ShareView,
   Site, SiteOpen, SiteSummary, SiteView, SiteViewStats, User, Version, Visibility,
-  AdminAction, AdminLogEntry, AdminOverview, AdminSiteRow, AdminUserRow, SettingRow, SettingWrite,
+  AdminAction, AdminLogEntry, AdminOverview, AdminUserRow, SettingRow, SettingWrite,
   OauthAuthorization, OauthClientRecord, OauthConnection, OauthToken,
 } from "@/lib/types";
 import {
@@ -31,14 +32,11 @@ import {
   type SiteTextRow,
   type SearchHit,
   type SearchToken,
-  toAdminSiteRow,
   toAdminUserRow,
-  type AdminSiteQuery,
   type AdminUserQuery,
   type QuotaOwner,
   createEditToken,
   createId,
-  SlugConflictError,
   UserCodeConflictError,
   toAudit,
   toShare,
@@ -66,12 +64,11 @@ import {
   toOauthToken,
   type DeviceGrant,
   type ListViewer,
-  type MetadataStore,
   type PublishToken,
-  type VersionCommit,
   type Row,
   toUserFolder, type UserFolder, type FolderAssignment,
-} from "@/lib/db";
+} from "@/lib/metadata-model";
+import type { AdminLogOptions, MetadataStore } from "@/lib/db";
 
 /**
  * Exactly one of userId / email, as share_grants' CHECK constraint demands. Validated here rather
@@ -507,101 +504,6 @@ export class SqliteStore implements MetadataStore {
       .run(input.id, input.slug, input.title, input.kind, now, now, input.editToken, input.anonOwnerId ?? null, input.visibility);
   }
 
-  async insertSiteWithVersion(site: InsertSiteInput, version: InsertVersionInput, audit?: InsertAuditInput): Promise<void> {
-    const now = Date.now();
-    this.db.exec("BEGIN");
-    try {
-      this.db.prepare("INSERT INTO sites (id, slug, title, kind, current_version_id, created_at, updated_at, deleted_at, edit_token, anon_owner_id, owner_id, visibility, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)")
-        .run(site.id, site.slug, site.title, site.kind, version.id, now, now, site.editToken, site.anonOwnerId ?? null, site.ownerId ?? null, site.visibility, site.tenantId ?? (site.ownerId ? "init" : "anonymous"));
-      this.db.prepare("INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(version.id, version.siteId, version.entry, version.fileCount, version.byteSize, version.source, now);
-      if (audit) this.writeAuditRow(audit, now);
-      if (version.official) {
-        this.db.prepare("UPDATE sites SET official_version_id=?, official_set_at=?, official_set_by=?, official_revision=official_revision+1 WHERE id=?").run(version.id, now, audit?.actorUserId ?? audit?.actorAnonId ?? null, version.siteId);
-        if (audit) this.writeAuditRow({ ...audit, id: createId("aud"), action: "official.set" }, now);
-      }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      // Swallow a failing ROLLBACK — it can throw in exactly the situations that got us here (the
-      // BEGIN never took, the handle is unusable), and if it does, its exception would replace the
-      // one that actually explains the failure. Mirrors the Postgres backend's `.catch(() => {})`.
-      try { this.db.exec("ROLLBACK"); } catch { /* keep the original error */ }
-      if (String((error as Error)?.message).includes("UNIQUE constraint failed: sites.slug")) throw new SlugConflictError();
-      throw error;
-    }
-  }
-
-  async addVersionAsCurrent(siteId: string, version: InsertVersionInput, audit?: InsertAuditInput): Promise<boolean> {
-    const now = Date.now();
-    this.db.exec("BEGIN");
-    try {
-      const row = this.db.prepare("SELECT deleted_at FROM sites WHERE id=?").get(siteId) as { deleted_at: number | null } | undefined;
-      if (!row || row.deleted_at != null) {
-        this.db.exec("ROLLBACK");
-        return false;
-      }
-      this.db.prepare("INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(version.id, version.siteId, version.entry, version.fileCount, version.byteSize, version.source, now);
-      this.db.prepare("UPDATE sites SET current_version_id=?, updated_at=? WHERE id=?").run(version.id, now, siteId);
-      if (audit) this.writeAuditRow(audit, now);
-      if (version.official) {
-        this.db.prepare("UPDATE sites SET official_version_id=?, official_set_at=?, official_set_by=?, official_revision=official_revision+1 WHERE id=?").run(version.id, now, audit?.actorUserId ?? audit?.actorAnonId ?? null, version.siteId);
-        if (audit) this.writeAuditRow({ ...audit, id: createId("aud"), action: "official.set" }, now);
-      }
-      this.db.exec("COMMIT");
-      return true;
-    } catch (error) {
-      // Swallow a failing ROLLBACK — it can throw in exactly the situations that got us here (the
-      // BEGIN never took, the handle is unusable), and if it does, its exception would replace the
-      // one that actually explains the failure. Mirrors the Postgres backend's `.catch(() => {})`.
-      try { this.db.exec("ROLLBACK"); } catch { /* keep the original error */ }
-      throw error;
-    }
-  }
-
-  async addVersionAsCurrentIfCurrentIs(
-    siteId: string,
-    expectedCurrentVersionId: string,
-    version: InsertVersionInput,
-    audit?: InsertAuditInput,
-  ): Promise<VersionCommit> {
-    const now = Date.now();
-    // BEGIN IMMEDIATE, not the bare BEGIN used above: this transaction reads a row and then writes
-    // based on what it read. Under a deferred transaction SQLite starts read-only and can only
-    // discover the conflict at upgrade time, failing with SQLITE_BUSY_SNAPSHOT (517) — which no
-    // busy handler retries. Taking the write lock up front is the shape that actually serializes.
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const row = this.db.prepare("SELECT deleted_at, current_version_id FROM sites WHERE id=?").get(siteId) as
-        | { deleted_at: number | null; current_version_id: string | null }
-        | undefined;
-      if (!row || row.deleted_at != null) {
-        this.db.exec("ROLLBACK");
-        return "gone";
-      }
-      if ((row.current_version_id ?? "") !== expectedCurrentVersionId) {
-        this.db.exec("ROLLBACK");
-        return "stale";
-      }
-      this.db.prepare("INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(version.id, version.siteId, version.entry, version.fileCount, version.byteSize, version.source, now);
-      this.db.prepare("UPDATE sites SET current_version_id=?, updated_at=? WHERE id=?").run(version.id, now, siteId);
-      if (audit) this.writeAuditRow(audit, now);
-      if (version.official) {
-        this.db.prepare("UPDATE sites SET official_version_id=?, official_set_at=?, official_set_by=?, official_revision=official_revision+1 WHERE id=?").run(version.id, now, audit?.actorUserId ?? audit?.actorAnonId ?? null, version.siteId);
-        if (audit) this.writeAuditRow({ ...audit, id: createId("aud"), action: "official.set" }, now);
-      }
-      this.db.exec("COMMIT");
-      return "applied";
-    } catch (error) {
-      // Swallow a failing ROLLBACK — it can throw in exactly the situations that got us here (the
-      // BEGIN never took, the handle is unusable), and if it does, its exception would replace the
-      // one that actually explains the failure. Mirrors the Postgres backend's `.catch(() => {})`.
-      try { this.db.exec("ROLLBACK"); } catch { /* keep the original error */ }
-      throw error;
-    }
-  }
-
   async insertAudit(input: InsertAuditInput): Promise<void> {
     this.writeAuditRow(input, Date.now());
   }
@@ -659,7 +561,7 @@ export class SqliteStore implements MetadataStore {
       FROM sites s
       LEFT JOIN versions v ON v.id = s.current_version_id
       WHERE EXISTS (SELECT 1 FROM tenants rt WHERE rt.id=s.tenant_id AND rt.disabled_at IS NULL) AND s.deleted_at IS NULL AND s.current_version_id IS NOT NULL
-        AND ((COALESCE(s.visibility, 'public') = 'public' AND s.taken_down_at IS NULL)
+        AND ((${publicDiscoverySql})
              OR (s.owner_id = ? AND EXISTS (SELECT 1 FROM authorization_tenant_members tm WHERE tm.tenant_id=s.tenant_id AND tm.user_id=s.owner_id))
              OR (s.owner_id IS NULL AND s.anon_owner_id = ?)
              OR EXISTS (SELECT 1 FROM authorization_site_members c
@@ -677,8 +579,8 @@ export class SqliteStore implements MetadataStore {
   }
 
   async insertVersion(input: InsertVersionInput): Promise<void> {
-    this.db.prepare("INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(input.id, input.siteId, input.entry, input.fileCount, input.byteSize, input.source, Date.now());
+    this.db.prepare("INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at, package_meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(input.id, input.siteId, input.entry, input.fileCount, input.byteSize, input.source, Date.now(), input.packageMeta ? JSON.stringify(input.packageMeta) : null);
   }
 
   async getVersion(id: string): Promise<Version | null> {
@@ -766,8 +668,8 @@ export class SqliteStore implements MetadataStore {
   }
 
   async updateSiteVisibility(siteId: string, visibility: Visibility): Promise<void> {
-    this.db.prepare("UPDATE sites SET visibility=?, updated_at=? WHERE id=? AND deleted_at IS NULL")
-      .run(visibility, Date.now(), siteId);
+    this.db.prepare("UPDATE sites SET visibility=? WHERE id=? AND deleted_at IS NULL")
+      .run(visibility, siteId);
   }
 
   async listAudienceExcludedUserIds(siteId: string): Promise<string[]> {
@@ -881,20 +783,6 @@ export class SqliteStore implements MetadataStore {
          FROM share_grants g LEFT JOIN users u ON u.id = g.user_id
         WHERE g.share_id=?
         ORDER BY g.granted_at, COALESCE(g.user_id, g.email)`).all(shareId) as Row[]).map(toShareGrantRow);
-  }
-
-  async shareAdmits(shareId: string, userId: string, verifiedEmail: string | null): Promise<boolean> {
-    // `|| null` so an empty string cannot stand in for a verified address. The e-mail arm is gated
-    // on the PARAMETER being non-null: no verified address admits nobody, stated rather than left to
-    // be inferred from SQL's NULL semantics. An e-mail row cannot slip through the account arm
-    // either — its user_id is NULL, and `NULL = ?` is NULL.
-    const email = verifiedEmail || null;
-    const row = this.db.prepare(
-      `SELECT 1 AS ok FROM share_grants
-        WHERE share_id=?
-          AND (user_id = ? OR (? IS NOT NULL AND email IS NOT NULL AND lower(email) = lower(?)))
-        LIMIT 1`).get(shareId, userId, email, email);
-    return row != null;
   }
 
   async recordShareView(view: ShareView): Promise<void> {
@@ -1439,9 +1327,9 @@ export class SqliteStore implements MetadataStore {
       .run(e.id, e.actorKind, e.actorUserId, e.action, e.targetKind, e.targetId, e.reason, e.ip, e.createdAt);
   }
 
-  async listAdminLog(opts: { targetId?: string | null; limit: number }): Promise<AdminLogEntry[]> {
+  async listAdminLog(opts: AdminLogOptions): Promise<AdminLogEntry[]> {
     const t = opts.targetId ?? null;
-    const rows = this.db.prepare("SELECT * FROM admin_log WHERE (? IS NULL OR target_id = ?) ORDER BY created_at DESC, id LIMIT ?").all(t, t, opts.limit) as Row[];
+    const rows = this.db.prepare("SELECT * FROM admin_log WHERE (? IS NULL OR target_id = ?) AND (? OR target_kind<>'site' OR (actor_kind='user' AND actor_user_id=?)) ORDER BY created_at DESC, id LIMIT ?").all(t, t, opts.scope === "all" ? 1 : 0, opts.viewerUserId ?? null, opts.limit) as Row[];
     return rows.map(toAdminLog);
   }
 
@@ -1465,7 +1353,7 @@ export class SqliteStore implements MetadataStore {
       this.db.exec("COMMIT");
       return Number(changes) > 0;
     } catch (error) {
-      // Swallow a failing ROLLBACK — see insertSiteWithVersion.
+      // Preserve the original failure if the connection cannot roll back.
       try { this.db.exec("ROLLBACK"); } catch { /* keep the original error */ }
       throw error;
     }
@@ -1501,8 +1389,8 @@ export class SqliteStore implements MetadataStore {
       FROM site_texts_fts f
       JOIN site_texts t ON t.site_id = f.site_id
       JOIN sites s ON s.id = t.site_id AND s.current_version_id = t.version_id
-      WHERE site_texts_fts MATCH ? AND s.deleted_at IS NULL
-        AND ((COALESCE(s.visibility, 'public') = 'public' AND s.taken_down_at IS NULL)
+      WHERE site_texts_fts MATCH ? AND EXISTS (SELECT 1 FROM tenants rt WHERE rt.id=s.tenant_id AND rt.disabled_at IS NULL) AND s.deleted_at IS NULL
+        AND ((${publicDiscoverySql})
              OR (s.owner_id = ? AND EXISTS (SELECT 1 FROM authorization_tenant_members tm WHERE tm.tenant_id=s.tenant_id AND tm.user_id=s.owner_id))
              OR (s.owner_id IS NULL AND s.anon_owner_id = ?)
              OR EXISTS (SELECT 1 FROM authorization_site_members c WHERE c.site_id = s.id AND c.subject_type<>'everyone' AND c.user_id = ?))
@@ -1567,25 +1455,6 @@ export class SqliteStore implements MetadataStore {
       ORDER BY ${order}, u.id
       LIMIT ? OFFSET ?`).all(opts.q, like, like, opts.disabledOnly ? 1 : 0, opts.limit, opts.offset) as Row[];
     return { rows: rows.map(toAdminUserRow), total: Number(rows[0]?.total ?? 0) };
-  }
-
-  async listSitesAdmin(opts: AdminSiteQuery): Promise<{ rows: AdminSiteRow[]; total: number }> {
-    const like = likeContains(opts.q);
-    const rows = this.db.prepare(`
-      SELECT s.*, u.email AS owner_email, u.display_name AS owner_name, COUNT(*) OVER() AS total,
-             (SELECT COUNT(*) FROM versions v WHERE v.site_id = s.id) AS version_count,
-             (SELECT COALESCE(SUM(v.byte_size), 0) FROM versions v WHERE v.site_id = s.id) AS byte_total
-      FROM sites s LEFT JOIN users u ON u.id = s.owner_id
-      WHERE (? = '' OR lower(s.title) LIKE ? ESCAPE '\\' OR lower(s.slug) LIKE ? ESCAPE '\\' OR lower(COALESCE(u.email, '')) LIKE ? ESCAPE '\\')
-        AND (? IS NULL OR (s.owner_id = ? AND EXISTS (SELECT 1 FROM authorization_tenant_members tm WHERE tm.tenant_id=s.tenant_id AND tm.user_id=s.owner_id)))
-        AND (? = 0 OR s.owner_id IS NULL)
-        AND CASE ? WHEN 'deleted' THEN (s.deleted_at IS NOT NULL AND s.purged_at IS NULL)
-                    WHEN 'taken_down' THEN (s.deleted_at IS NULL AND s.taken_down_at IS NOT NULL)
-                    ELSE s.deleted_at IS NULL END
-      ORDER BY s.updated_at DESC, s.id
-      LIMIT ? OFFSET ?`)
-      .all(opts.q, like, like, like, opts.ownerId, opts.ownerId, opts.anonymousOnly ? 1 : 0, opts.state, opts.limit, opts.offset) as Row[];
-    return { rows: rows.map(toAdminSiteRow), total: Number(rows[0]?.total ?? 0) };
   }
 
   // --- quotas and expiry --------------------------------------------------------

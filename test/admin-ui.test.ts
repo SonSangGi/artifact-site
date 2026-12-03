@@ -3,7 +3,7 @@
 // surfaces exist on the site page, the share page and the site cards — and every string the
 // console shows has a Chinese entry, so the UI never falls back to English mid-screen.
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zhCN } from "@/locales/zh-CN";
@@ -28,21 +28,28 @@ describe("/admin gate and entry", () => {
   it("the account menu shows Administration only when /api/auth/me says isAdmin", () => {
     const menu = read("src/components/auth-button.tsx");
     expect(menu).toMatch(/\{isAdmin && \([\s\S]*href="\/admin"/);
-    expect(read("src/lib/use-auth.ts")).toContain("isAdmin: Boolean(body.isAdmin)");
+    expect(read("src/lib/auth-store.ts")).toContain("isAdmin: Boolean(body.isAdmin)");
   });
   it("every console view is a client page under the gated layout", () => {
-    for (const page of ["page", "users/page", "sites/page", "settings/page", "system/page"]) {
+    for (const page of ["page", "users/page", "settings/page", "system/page"]) {
       expect(read(`src/app/admin/${page}.tsx`).startsWith('"use client"')).toBe(true);
     }
   });
 });
 
+it("removes the global site page and all console links to it", () => {
+  expect(existsSync(abs("src/app/admin/sites/page.tsx"))).toBe(false);
+  for (const file of [...walk(abs("src/app/admin")), ...walk(abs("src/components/admin"))]) {
+    expect(readFileSync(file, "utf8")).not.toMatch(/href=["']\/admin\/sites/);
+  }
+});
+
 describe("take-down surfaces outside the console", () => {
   it("the site page answers a taken-down site with the removal notice before the 404 branch, and hands the owner the reason", () => {
     const page = read("src/app/s/[slug]/page.tsx");
-    const removed = page.indexOf("if (!readable && view.site.takenDownAt) return removedNotice");
+    const removed = page.indexOf('if (state === "removed") return removedNotice');
     expect(removed).toBeGreaterThan(0);
-    expect(removed).toBeLessThan(page.indexOf("if (!readable) notFound();"));
+    expect(removed).toBeLessThan(page.indexOf('if (state === "denied") return SiteAccessDenied'));
     expect(page).toContain("takenDownReason={view.site.takenDownAt ? (view.site.takenDownReason ?? \"\") : null}");
   });
   it("the share page checks the read gate for a taken-down site instead of embedding a 410 frame", () => {
@@ -89,7 +96,7 @@ describe("every console string has a Chinese translation", () => {
   it("the action-log labels and the nav / state labels resolve too (they go through t(variable))", () => {
     const labels = ["An administrator opened this site", "Taken down by an administrator", "Restored by an administrator", "Deleted by an administrator", "Deleted site restored by an administrator",
       "Disabled account", "Re-enabled account", "Took site down", "Restored site", "Deleted site", "Restored deleted site",
-      "Purged deleted sites", "Swept upload sessions", "Reconciled storage", "Expired anonymous sites", "Changed settings", "Overview", "Users", "Sites", "Settings", "System", "Live", "Taken down", "Deleted", "Public", "Private", "Unlisted"];
+      "Purged deleted sites", "Swept upload sessions", "Reconciled storage", "Expired anonymous sites", "Changed settings", "Overview", "Users", "Sites", "Settings", "System", "Taken down", "Deleted", "Public", "Private", "Unlisted"];
     expect(labels.filter((l) => !(l in zhCN))).toEqual([]);
   });
 });

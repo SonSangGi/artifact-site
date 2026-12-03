@@ -1,3 +1,4 @@
+import { runNextPackageJob } from "@/lib/package-jobs";
 import { putUserSiteRole } from "@/lib/role-bindings";
 import { mcpTools } from "@/lib/mcp-tools";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -108,10 +109,14 @@ it("enforces streamed request bounds, token ownership and cancellation", async (
 it("rejects a stale chunked update at commit and preserves the newer contents", async () => {
   const a = await identity("alice"), ca = await connect(a.token);
   const published = await call(ca, "publish", { files: [{ path: "index.html", content: "<html>before</html>" }, { path: "a.txt", content: "a" }], share: false });
+  expect(published.data.status).toBe("queued");
+  await runNextPackageJob();
+  published.data = (await call(ca, "upload_status", { upload_id: published.data.versionId })).data.result;
   const slug = published.data.slug; const original = (await call(ca, "export", { slug })).data.versionId;
   const version_id = (await call(ca, "upload_start", { slug })).data.versionId;
   await call(ca, "upload_write", { upload_id: version_id, path: "index.html", final: true, index: 0, base64: Buffer.from("<html>stale</html>").toString("base64") });
-  expect((await call(ca, "edit", { slug, path: "index.html", content: "<html>newer</html>", expected_version: original })).error).toBe(false);
+  expect((await call(ca, "update", { slug, files: [{ path: "index.html", content: "<html>newer</html>" }, { path: "a.txt", content: "a" }], expected_version: original })).error).toBe(false);
+  await runNextPackageJob();
   const result = await call(ca, "update", { slug, upload_id: version_id, expected_version: original });
   expect(result.error).toBe(true); expect(result.data.error).toContain("Version conflict"); expect(result.data.code).toBe("version_conflict"); expect(result.data.currentVersionId).toBeTruthy();
   expect((await call(ca, "read", { slug, file: "index.html" })).data.text).toContain("newer");
@@ -120,6 +125,45 @@ it("rejects a stale chunked update at commit and preserves the newer contents", 
   // Explicitly choosing the staged content after inspecting the winner can reuse its bytes.
   expect((await call(ca, "update", { slug, upload_id: version_id, expected_version: result.data.currentVersionId })).error).toBe(false);
   expect((await call(ca, "read", { slug, file: "index.html" })).data.text).toContain("stale");
+});
+
+it("declares the publication effects of retrying a failed public replacement", async () => {
+  const { rbacQuery, getSiteBySlug } = await import("@/lib/db");
+  const { getStorage } = await import("@/lib/storage");
+  const owner = await identity("retry-owner"), c = await connect(owner.token);
+  const published = await call(c, "publish", { files: [{ path: "index.html", content: "<h1>Original public version</h1>" }, { path: "notes.txt", content: "Original package" }], share: false });
+  expect(published.error).toBe(false);
+  expect(published.data.status).toBe("queued");
+  expect(await runNextPackageJob()).toBe(true);
+  published.data = (await call(c, "upload_status", { upload_id: published.data.versionId })).data.result;
+  const { slug, versionId: originalVersion } = published.data;
+  expect((await call(c, "set_visibility", { slug, visibility: "public" })).error).toBe(false);
+  const queued = await call(c, "update", { slug, expected_version: originalVersion, files: [{ path: "index.html", content: "<h1>Retried public version</h1>" }, { path: "notes.txt", content: "Replacement package" }] });
+  expect(queued.error, JSON.stringify(queued.data)).toBe(false);
+  expect(queued.data.status).toBe("queued");
+  const upload_id = queued.data.versionId;
+  const failure = vi.spyOn(getStorage("package"), "sizeOf").mockRejectedValue(new Error("Temporary storage outage"));
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await rbacQuery("UPDATE package_jobs SET available_at=0 WHERE version_id=$1", [upload_id]);
+      expect(await runNextPackageJob()).toBe(true);
+    }
+  } finally { failure.mockRestore(); }
+  expect((await call(c, "upload_status", { upload_id })).data).toMatchObject({ status: "failed", retryable: true });
+  expect((await getSiteBySlug(slug))!.currentVersionId).toBe(originalVersion);
+
+  const retried = await call(c, "upload_retry", { upload_id });
+  expect(retried.error).toBe(false);
+  expect(retried.data.status).toBe("queued");
+  expect(await runNextPackageJob()).toBe(true);
+  expect((await call(c, "upload_status", { upload_id })).data).toMatchObject({ status: "completed", result: { slug, versionId: upload_id } });
+  expect(await getSiteBySlug(slug)).toMatchObject({ currentVersionId: upload_id, visibility: "public" });
+  const visible = await call(c, "read", { slug, file: "index.html" });
+  expect(visible.error).toBe(false);
+  expect(visible.data.text).toContain("Retried public version");
+  // No second publish/update call is needed: retry itself can replace publicly visible content.
+  const retryTool = (await c.listTools()).tools.find(tool => tool.name === "artifact_site_upload_retry");
+  expect(retryTool!.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true, destructiveHint: true });
 });
 
 it("publishes and exports a document via chunk tools without a local filesystem path", async () => {
@@ -360,7 +404,7 @@ it("handles empty files, rejects changed retries, and removes parts after succes
   expect((await call(c, "upload_write", { ...write, index: 1, base64: "PC9odG1sPg==", final: true })).data).toMatchObject({ bytes: 13, complete: true });
   expect((await call(c, "upload_write", { ...write, index: 2 })).data).toMatchObject({ code: "file_finalized", nextIndex: 2, retryable: false });
   const result = await call(c, "publish", { upload_id });
-  expect(result.error).toBe(false); expect(result.data.share.url).toBeTruthy();
+  expect(result.error).toBe(false); expect(result.data.share).toBeUndefined();
   const file = await call(c, "export", { slug: result.data.slug, path: "empty.txt", version_id: upload_id });
   expect(file.error).toBe(false); expect(file.data.base64).toBe(""); expect(file.data.done).toBe(true);
   const { listUploadSessionsBefore } = await import("@/lib/db");
@@ -630,11 +674,21 @@ it.each(["html", "multipart"])("recovers %s fallback publication and update thro
   try {
     const args = { ...content("a"), share: false, operation_key: `fallback-create-${format}` };
     const created = await call(c, "publish", args); expect(created.error).toBe(false);
+    if (format === "multipart") {
+      expect(created.data.status).toBe("queued");
+      expect((await call(c, "publish", args)).data.versionId).toBe(created.data.versionId);
+      await runNextPackageJob();
+      created.data = (await call(c, "upload_status", { upload_id: created.data.versionId })).data.result;
+    }
     const { slug, versionId } = created.data;
     expect((await call(c, "operation_status", { key: args.operation_key })).data.result).toEqual(created.data);
     expect((await call(c, "publish", args)).data).toEqual(created.data);
     const update = { slug, ...content("b"), expected_version: versionId, operation_key: `fallback-update-${format}` };
     const updated = await call(c, "update", update); expect(updated.error).toBe(false);
+    if (format === "multipart") {
+      expect(updated.data.status).toBe("queued"); await runNextPackageJob();
+      updated.data = (await call(c, "upload_status", { upload_id: updated.data.versionId })).data.result;
+    }
     expect(updated.data.slug).toBe(slug); expect(updated.data.versionId).not.toBe(versionId);
     expect((await call(c, "operation_status", { key: update.operation_key })).data.result.versionId).toBe(updated.data.versionId);
     expect((await call(c, "update", update)).data.versionId).toBe(updated.data.versionId);
@@ -864,7 +918,10 @@ it("keeps CLI, MCP and HTTP personal folders and public lookup consistent", asyn
   const ca = await connect(a.token), cb = await connect(b.token);
   const folder = (await (await createFolder(new Request(`${origin}/api/me/folders`, { method: "POST", headers: a.headers, body: JSON.stringify({ name: "Reports" }) }))).json()).folder;
   const site = (await call(ca, "publish", { html: "<h1>Library report</h1>", share: false })).data;
-  const { getSiteBySlug } = await import("@/lib/db");
+  const { getSiteBySlug, rbacQuery } = await import("@/lib/db");
+  // Generated slugs can begin with a dash; keep the CLI argument boundary deterministic.
+  await rbacQuery("UPDATE sites SET slug=$1 WHERE slug=$2", ["-cli-library", site.slug]);
+  site.slug = "-cli-library";
   await updateSiteVisibility((await getSiteBySlug(site.slug))!.id, "public");
   expect((await call(cb, "find")).data).toMatchObject({ scope: "mine", owned: [], collaborating: [] });
   expect((await call(cb, "find", { scope: "public" })).data).toMatchObject({ scope: "public", sites: [expect.objectContaining({ slug: site.slug })] });
@@ -881,11 +938,11 @@ it("keeps CLI, MCP and HTTP personal folders and public lookup consistent", asyn
   try {
     expect(await exec("folders", "list")).toBe(0);
     expect(JSON.parse(output.at(-1)!)).toEqual((await call(ca, "folders")).data);
-    expect(await exec("move", site.slug, "--folder", folder.id)).toBe(0);
+    expect(await exec("move", "--folder", folder.id, "--", site.slug)).toBe(0);
     const state = await (await listFolders(new Request(`${origin}/api/me/folders`, { headers: a.headers }))).json();
     expect(state.assign[site.slug]).toBe(folder.id);
-    expect(await exec("move", site.slug, "--folder", "missing")).toBe(1);
-    expect(await exec("move", site.slug, "--unfiled")).toBe(0);
+    expect(await exec("move", "--folder", "missing", "--", site.slug)).toBe(1);
+    expect(await exec("move", "--unfiled", "--", site.slug)).toBe(0);
     expect(JSON.parse(output.at(-1)!).folderId).toBeNull();
     expect(await exec("find", "--public")).toBe(0); expect(JSON.parse(output.at(-1)!).scope).toBe("public");
     process.env.PUBLISH_API_TOKEN = "library-operator"; vi.stubEnv("ARTIFACT_SITE_TOKEN", "library-operator");
@@ -923,4 +980,93 @@ it("forwards the CLI's local stdio server (artifact-site mcp) to the real /mcp h
   expect(refused.isError).toBe(true);
   expect((refused.content as { text: string }[])[0].text).toMatch(/rejected the token.*artifact-site login/);
   await revoked.close();
+});
+
+it("shares through the main link without discovery or independent links, and revokes advanced links separately", async () => {
+  const owner = await connect((await identity("sharing-owner")).token);
+  const outsider = await connect((await identity("sharing-reader")).token);
+  const created = await call(owner, "publish", { html: "<h1>Unique mainlink acceptance</h1>", title: "Unique mainlink acceptance" });
+  expect(created.error).toBe(false);
+  expect(created.data.visibility).toBe("private");
+  expect(created.data.share).toBeUndefined();
+  const slug = created.data.slug;
+  expect((await call(owner, "get_visibility", { slug })).data.visibility).toBe("private");
+  expect((await call(outsider, "set_visibility", { slug, visibility: "unlisted" })).error).toBe(true);
+  expect((await call(owner, "set_visibility", { slug, visibility: "unlisted" })).data).toMatchObject({ visibility: "unlisted", independentLinksUnchanged: true });
+  expect((await call(outsider, "read", { slug })).error).toBe(false);
+  const found = await call(outsider, "find", { query: "Unique mainlink acceptance" });
+  expect(found.error).toBe(false);
+  expect(JSON.stringify(found.data)).not.toContain(slug);
+  expect((await call(owner, "set_visibility", { slug, visibility: "public" })).error).toBe(false);
+  expect(JSON.stringify((await call(outsider, "find", { query: "Unique mainlink acceptance" })).data)).toContain(slug);
+  expect((await call(owner, "set_visibility", { slug, visibility: "unlisted" })).error).toBe(false);
+  const { getSiteBySlug, listShares, rbacQuery } = await import("@/lib/db");
+  const site = (await getSiteBySlug(slug))!;
+  expect(await listShares(site.id)).toHaveLength(0);
+  expect((await rbacQuery("SELECT reader_access FROM site_comment_settings WHERE site_id=$1", [site.id]))[0].reader_access).toBe(1);
+  const advanced = await call(owner, "share", { slug, policy: "public", mode: "comment" });
+  expect(advanced.error).toBe(false);
+  const shares = await listShares(site.id);
+  expect(shares).toHaveLength(1);
+  expect((await call(owner, "set_visibility", { slug, visibility: "private" })).error).toBe(false);
+  expect((await listShares(site.id))[0].revokedAt).toBeNull();
+  expect((await call(outsider, "revoke_share", { slug, share_id: shares[0].id })).error).toBe(true);
+  expect((await call(owner, "revoke_share", { slug, share_id: shares[0].id })).error).toBe(false);
+  expect((await listShares(site.id))[0].revokedAt).not.toBeNull();
+  expect((await call(outsider, "read", { slug })).error).toBe(true);
+});
+
+it("HTTP and MCP preserve read results, mutation errors, and CAS conflicts", async () => {
+  const { callApi } = await import("@/lib/mcp/api");
+  const { GET, PATCH } = await import("@/app/api/sites/[slug]/route");
+  const { POST } = await import("@/app/api/sites/[slug]/edit/route");
+  const owner = await identity("parity-owner"), stranger = await identity("parity-stranger");
+  const source = (token: string) => new Request(`${origin}/mcp`, { headers: { authorization: `Bearer ${token}` } });
+  const created = await callApi(source(owner.token), "publish", { body: { mode: "paste", html: "first", title: "Parity" } });
+  const context = { params: Promise.resolve({ slug: created.slug }) };
+  const request = (token: string, method = "GET", body?: unknown, suffix = "") => new Request(`${origin}/api/sites/${created.slug}${suffix}`, {
+    method, headers: { authorization: `Bearer ${token}`, origin, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const read = await GET(request(owner.token), context);
+  expect(read.status).toBe(200);
+  expect(await callApi(source(owner.token), "get", { slug: created.slug })).toEqual(await read.json());
+  const denied = await PATCH(request(stranger.token, "PATCH", { title: "Forbidden" }), context);
+  expect(denied.status).toBe(403);
+  await expect(callApi(source(stranger.token), "rename", { slug: created.slug, body: { title: "Forbidden" } })).rejects.toMatchObject({ statusCode: denied.status, data: await denied.json() });
+  await callApi(source(owner.token), "edit", { slug: created.slug, body: { content: "second" }, query: { expected_version: created.versionId } });
+  const conflict = await POST(request(owner.token, "POST", { content: "stale" }, `/edit?expected_version=${created.versionId}`), context);
+  expect(conflict.status).toBe(409);
+  await expect(callApi(source(owner.token), "edit", { slug: created.slug, body: { content: "stale" }, query: { expected_version: created.versionId } })).rejects.toMatchObject({ statusCode: 409, data: await conflict.json() });
+});
+
+it("does not publish a queued package after its personal token is revoked", async () => {
+  const person = await identity("async-revoked"), c = await connect(person.token);
+  const queued = await call(c, "publish", { files: [{ path: "notes.txt", content: "private" }], share: false });
+  expect(queued.data.status).toBe("queued");
+  expect((await revoke(new Request(`${origin}/api/me/tokens/${person.id}`, { method: "DELETE", headers: person.headers }), { params: Promise.resolve({ id: person.id }) })).status).toBe(200);
+  await runNextPackageJob();
+  const { rbacQuery } = await import("@/lib/db");
+  expect((await rbacQuery("SELECT state,retryable FROM package_jobs WHERE version_id=$1", [queued.data.versionId]))[0]).toMatchObject({ state: "failed", retryable: 0 });
+  expect(await rbacQuery("SELECT id FROM versions WHERE id=$1", [queued.data.versionId])).toHaveLength(0);
+});
+it("revalidates an edit share for queued package updates", async () => {
+  const a = await identity("async-share-owner"), b = await identity("async-share-editor");
+  const owner = await connect(a.token), editor = await connect(b.token);
+  const created = await call(owner, "publish", { files: [{ path: "index.html", content: "<h1>Original</h1>" }, { path: "notes.txt", content: "original" }], share: false });
+  await runNextPackageJob();
+  created.data = (await call(owner, "upload_status", { upload_id: created.data.versionId })).data.result;
+  const slug = created.data.slug;
+  const shared = await call(owner, "share", { slug, policy: "login", mode: "edit" });
+  const args = { slug, share_token: shared.data.token, files: [{ path: "notes.txt", content: "updated" }], expected_version: created.data.versionId };
+  const queued = await call(editor, "update", args); expect(queued.data.status).toBe("queued");
+  await runNextPackageJob();
+  const finished = await call(editor, "upload_status", { upload_id: queued.data.versionId, share_token: shared.data.token });
+  expect(finished.data.status).toBe("completed");
+  const next = await call(editor, "update", { ...args, expected_version: finished.data.result.versionId });
+  expect(next.data.status).toBe("queued");
+  const { rbacQuery, getSiteBySlug } = await import("@/lib/db");
+  expect((await call(owner, "revoke_share", { slug, share_id: shared.data.share.id })).error).toBe(false);
+  await runNextPackageJob();
+  expect((await rbacQuery("SELECT state,retryable FROM package_jobs WHERE version_id=$1", [next.data.versionId]))[0]).toMatchObject({ state: "failed", retryable: 0 });
+  expect((await getSiteBySlug(slug))!.currentVersionId).toBe(finished.data.result.versionId);
 });

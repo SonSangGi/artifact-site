@@ -1,7 +1,7 @@
 # artifact-site CLI
 
-Publish, update, search, read, share, export and manage sites from a terminal. This client uses
-the HTTP API documented at `/for-agents.md` and stores personal credentials per server in
+Publish, update, search, read, share, export and manage sites from a terminal. This client targets the public
+[lexmount/artifact-site](https://github.com/lexmount/artifact-site) HTTP API documented at `/for-agents.md` and stores personal credentials per server in
 `~/.config/artifact-site/tokens/<host>`.
 
 Remote MCP offers the same artifact operations directly from the platform, without installing
@@ -36,7 +36,7 @@ To keep anonymous browser creation available alongside an operator token, explic
 the fallback policy to `token`, which rejects anonymous browser creation. Use `open` only where
 anonymous creation is intended; existing-site access and editing still follow their own rules.
 
-`login` requires an OIDC-configured server. CLI keyword find, read, info and skill work without a token where access permits. Remote MCP always requires a valid Bearer token — an OAuth access token the client obtained by signing in, a personal token, or the operator token. Publishing, updating, sharing and deleting require a token in the current client. The default open local setup issues no credentials; use browser uploads or the agent publishing guide, or configure OIDC or `PUBLISH_API_TOKEN` for authenticated CLI/MCP use. Supply an operator credential through `ARTIFACT_SITE_TOKEN`; operator tokens have broad privileges and cannot use the personal library (`find` without keywords). `whoami` reports these as operator credentials, with no personal account or folders. Older servers may not identify operator credentials; do not test identity by publishing. Environment tokens override saved tokens. `logout` forgets local credentials but does not revoke server-side tokens.
+`login` requires a server with OIDC sign-in configured. CLI keyword find, read, info and skill work without a token where access permits. Remote MCP always requires a valid Bearer token — an OAuth access token the client obtained by signing in, a personal token, or the operator token. Publishing, updating, sharing and deleting require a token in the current client. The default open local setup issues no credentials; use browser uploads or the agent publishing guide, or configure OIDC or `PUBLISH_API_TOKEN` for authenticated CLI/MCP use. Supply an operator credential through `ARTIFACT_SITE_TOKEN`; operator tokens have broad privileges and cannot use the personal library (`find` without keywords). `whoami` reports these as operator credentials, with no personal account or folders. Older servers may not identify operator credentials; do not test identity by publishing. Environment tokens override saved tokens. `logout` forgets local credentials but does not revoke server-side tokens.
 
 `login` runs the one-time device authorisation: it prints a message with a link and a code,
 opens the browser, and waits for you to click **Allow**. The publish token it receives is stored
@@ -47,6 +47,44 @@ Environment overrides (useful in CI and for agents): `ARTIFACT_SITE_URL`, `ARTIF
 
 JSON compatibility: `whoami --json` now returns `tokenStatus: "unidentified"` (previously `"rejected"`) when a credential yields no identified account, and `"operator"` for verified operator credentials. Explicit token rejection codes remain distinct. The top-level `email` comes from the server identity, or is `null`; it no longer uses a potentially stale saved login email. Scripts should handle these values explicitly.
 
+## Agent skill installation and reference updates
+
+Node 24+ is required. These commands do not need an account token:
+
+```bash
+artifact-site skill install
+artifact-site skill check
+artifact-site skill update
+artifact-site skill docs --topic publish,runtime --base https://your-server
+```
+
+The installer detects the running Codex, Claude Code or Cursor session, falling back to a single
+installed client (including OpenCode). Ambiguous or missing detection stops before network or
+filesystem changes. Override with `--agent codex|claude-code|cursor|opencode` or `--dir` for the
+actual skill directory; these options remain available for scripts and custom installations.
+Install/update use the fixed official release source and verify complete packages.
+`--bundled` uses the exact reference package shipped with this CLI without checking the network.
+Updates refuse locally modified, unmanaged or symlinked installations and preserve credentials.
+Replaced directories are retained beside the installation for recovery, including edits saved
+during replacement. The command reports the backup path (`backupDirectory` in JSON); inspect
+backups before deleting them manually.
+Reference commands reuse matching topics from the detected installation before checking the
+npm bundle. If detection is ambiguous or no installed topic matches, the bundle remains a
+fallback. `skill docs --dir` explicitly selects another installation instead.
+Unreadable local files are skipped so a verified bundled, cached or downloaded copy can be used;
+the local files are left untouched.
+Unavailable cache storage does not block verified reference reads; manifest, network and
+checksum errors still fail. Installer lock cleanup is attempted even if staging cleanup fails.
+Use the original installer for skills installed with `npx skills add`.
+
+`skill docs` checks the selected server on each invocation, reads matching packaged references
+or verified cached bytes, and downloads only required changed topics plus deployment supplements.
+Every call includes the verified supplements so a fresh task cannot miss notes cached by another task.
+Use `--dir` to select another installed reference tree. Cache keys include the full server URL
+and mount. Missing legacy manifests fall back to `/for-agents.md`; failures never silently use
+stale data. These commands return reference data, which the agent must read before continuing.
+The unqualified `artifact-site skill --base URL` still prints the deployment's entry guide.
+
 ## Commands
 
 A generated slug may begin with `-`. Put options before `--` and positional arguments after
@@ -54,10 +92,11 @@ it when passing such identifiers, for example `artifact-site --json read -- -YOU
 
 | Command | What it does |
 | --- | --- |
-| `publish <path>` | New site from an `.html`, a directory (build output), a `.zip`, or a pdf/pptx/ppt/docx/doc. `-` reads HTML from stdin. Creates a **public share link** by default (`--share login\|email\|passcode\|none`). |
+| `publish <path>` | New work from HTML, a directory, ZIP/RAR/7z/TAR/TAR.GZ/TGZ, PDF/Office, or any standalone file (requires package uploads). Common text, Markdown, CSV/TSV, images, media and PDF files open from the file directory. `-` reads HTML from stdin. Creates privately without a share link. Explicit `--share` remains an advanced independent-link compatibility option. |
 | `update <slug> <path>` | Replace the current content. The route follows the site's kind: single page → the new `.html`; file tree → a directory or zip; document → the new file. Required `--expected-version <id>` refuses to overwrite someone else's newer version (exit 4). |
-| `export <slug> [--version-id <id>] [-o file]` | Download the selected version (default current) as a zip; prints the version id for `--expected-version`. |
-| `share <slug>` | Another share link: `--policy`, `--label`, `--expires 7\|30\|90`, `--passcode`. |
+| `download <slug> [--version-id <id>] [-o file]` | Download the retained package archive, or a ZIP for other uploads. |
+| `export <slug> [--version-id <id>] [-o file]` | Export a ZIP of the selected version; prints the version id for `--expected-version`. |
+| `share <slug>` | Advanced independent share link: `--policy`, `--mode`, `--version-id`, `--label`, `--expires 7\|30\|90`, `--passcode`. |
 | `find` · `info <slug> [--shares]` | Your remote artifacts · one artifact's kind, files and history, optionally owner-only sharing summaries. |
 | `find --public` | Explicit public catalog, not a personal listing. Omit keywords. |
 | `folders list` | My flat folder labels with stable IDs; requires a personal account. |
@@ -99,15 +138,18 @@ help. New scripts should use `find`, `find <words…>` and `update --title` resp
 error, `2` usage, `3` not signed in / token rejected, `4` version conflict, `5` site created but the
 share link failed.
 
-Directories are zipped in memory when under the one-shot limit (24 MB) and streamed file by file
+On legacy servers, directories are zipped in memory when under the one-shot limit (24 MB) and streamed file by file
 through the chunked upload route above it — large media sites and large PDFs just work.
-`node_modules`, every dot-leading path (`.git`, `.env`, `.DS_Store`, …), `__MACOSX` and `Thumbs.db` are never
-uploaded — the platform refuses dot-leading paths anyway, and that is where secrets live. What was left
+On legacy servers, `node_modules`, every dot-leading path (`.git`, `.env`, `.DS_Store`, …), `__MACOSX` and `Thumbs.db` are never
+uploaded. What was left
 out is printed before the upload.
+On package-capable servers, directory uploads preserve `.git`, `node_modules` and ordinary
+hidden files. Known OS metadata is filtered; symlinks and special entries are not followed. Existing size/count limits still apply.
+Archives retain their original bytes regardless of directory-walk filtering.
 
 ```bash
-artifact-site publish dist/ --title "Q3 dashboard"        # → prints the site URL and the share link
-artifact-site export k4wey6sCyFcm -o site.zip              # → version ver_… to build on
+artifact-site publish dist/ --title "Q3 dashboard"        # → prints the private site URL and access state
+artifact-site export k4wey6sCyFcm -o source.zip              # → version ver_… to build on
 artifact-site update k4wey6sCyFcm dist/ --expected-version ver_…
 ```
 
@@ -135,7 +177,7 @@ The server address and token are resolved like every other command: `--base` >
 `~/.config/artifact-site/tokens/<host>`. Create a personal token at `/for-agents#mcp` on your
 deployment, or run `artifact-site login` once on this machine.
 
-Without an address or token the server still starts and lists its 26 tools (a copy bundled with
+Without an address or token the server still starts and lists its bundled tools (a copy bundled with
 the package); each call then returns a tool error explaining how to sign in. A rejected token
 (HTTP 401/403) or an unreachable server is reported as a tool error too, and the process keeps
 running. stdout carries only JSON-RPC; diagnostics go to stderr.
@@ -149,7 +191,7 @@ Claude Desktop (`claude_desktop_config.json`) and Cursor (`~/.cursor/mcp.json`):
       "command": "npx",
       "args": ["-y", "@artifact-site/cli", "mcp"],
       "env": {
-        "ARTIFACT_SITE_URL": "https://artifact-site.app.lexmount.com",
+        "ARTIFACT_SITE_URL": "https://artifact-site.example.com",
         "ARTIFACT_SITE_TOKEN": "ahp_..."
       }
     }
@@ -181,8 +223,7 @@ Existing saved personal tokens and login remain unchanged. Use `--tenant <id>` (
 `ARTIFACT_SITE_TENANT`) when publishing into a tenant other than the account default.
 Use `--share-token <token>` (or `ARTIFACT_SITE_SHARE_TOKEN`) for access through a share;
 this does not grant tenant membership. `share --policy people` replaces the old `email`
-spelling, which is still accepted. `share --mode view|comment|edit --version-id <id>`
-controls the share role and optional fixed version (edit cannot be pinned).
+spelling, which is still accepted. `share --mode view|comment|edit` controls the share role. Links follow latest unless a view/comment link is pinned with `--version-id`.
 Source reads, export and fork require editor-or-higher access; plain report text follows
 read permissions. Public sharing creates a reader URL without changing site visibility.
 ## Official versions
@@ -204,7 +245,7 @@ and refuse concurrent changes. `info` and `--json` include official version meta
 ## Recoverable publishing
 
 `artifact-site publish ./report --share none` accepts an HTML file, a directory or a ZIP.
-Large ZIPs are extracted into a private temporary directory and uploaded file by file. Extraction
+On legacy servers, large ZIPs are extracted into a private temporary directory and uploaded file by file. Extraction
 rejects unsafe paths, duplicates and expanded content over the deployment limits advertised by
 `GET /api/auth/me` (`uploadLimits`). Older servers fall back to 300 MiB / 250 MiB per file /
 2000 files. Hidden paths and excluded directories are skipped and reported for both ZIPs and
@@ -256,4 +297,51 @@ top-level `nextCursor`. Reads do not mark anything read. Share credentials can b
 Content `update` now requires `--expected-version` (title-only rename is unchanged). Read the
 latest editable version separately from an old comment's evidence, then revise the same slug.
 A 409 exits 4: inspect and reconcile the winner, not a blind overwrite or new publication.
-Reuse the operation key after uncertain responses; fixed-version shares remain on the old version.
+Reuse the operation key after uncertain responses. Latest-version shares follow the update;
+fixed-version shares continue to show their selected version.
+
+### Main-link access
+
+`artifact-site visibility <slug>` reads access; append `private`, `unlisted` or `public` to change it. `unlisted` opens the same main link without exposing the work to unrelated users through discovery. `public` additionally enables public discovery. Changing to private does not revoke independent links. Ordinary sharing uses this command; `share` creates an advanced isolated discussion. Creation and copying alone never authorize sharing.
+
+### Directory-first file packages
+
+On servers advertising `uploadLimits.packageUploads`, publishing a directory or ZIP/RAR/7z/TAR/TAR.GZ/TGZ
+creates a directory-first package. HTML/HTM files can be opened from the directory. ZIP/RAR/7z/TAR/TAR.GZ/TGZ
+bytes are uploaded unchanged, streamed to the server, and retained for authorized original
+package downloads. The default archive limit is 100 MiB; it is separate from decompressed
+content limits. Directory uploads preserve subdirectories, including empty directories.
+
+`download` returns the retained original archive, or a generated ZIP for folder uploads.
+`export` always returns a source ZIP, excluding generated system files. Both operations
+require source-export permission. Unpack the ZIP to work with individual files.
+Legacy servers retain the existing directory/ZIP path; RAR/7z require an upgraded server.
+
+On servers advertising `asyncPackages: 1`, package commits return a durable task. The CLI
+prints its upload ID, waits for processing, and reports progress before returning the URL.
+Closing the terminal does not cancel processing. Rerun the same command with unchanged
+files to recover the result or retry a transient failure without re-uploading. Recovery
+expires six hours after upload start; completed idempotent results remain recoverable
+through the operation key for seven days. Older servers keep synchronous commits.
+
+## Open-source compatibility (CLI 0.6.2)
+
+CLI 0.6.0 accidentally included commands for APIs absent from the open-source server.
+Version 0.6.2 removes `data`, `collections`, `records`, `snapshot`, and the publication flags
+`--data-contract`, `--data-changes`, and `--data-collections`. These now fail during argument
+parsing before any request or publication. Embed JSON in your files and update the artifact,
+or connect an external backend when persistence is needed.
+
+`download` returns a retained original package archive, or a ZIP for other uploads. It does
+not support `--file`; export and unpack a ZIP to retrieve an individual binary file.
+`export` always requests the server's ZIP endpoint. Both accept `--version-id` and stream
+to disk, retaining an existing output if the transfer fails or is cancelled.
+
+`share --version-id VERSION` is supported for view/comment links; editable links follow latest.
+`rollback SLUG VERSION` restores that version's files as a new current version. The public
+rollback API has no optimistic-lock parameter, so `--expected-version` is not accepted for
+rollback. Content `update` and `edit` still require `--expected-version`.
+
+The bundled MCP manifest is generated from the public server. The bundled skill documents
+its supported APIs and runtime; server 0.6.1 supplies deployment documentation through
+`/for-agents.md` (the CLI falls back when `/agent-docs/manifest.json` is absent).

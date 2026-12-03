@@ -1,15 +1,55 @@
 ---
 name: publish-to-artifact-site
-description: Publish finished HTML, multi-file websites, ZIPs, PDFs, and Office documents to artifact-site; find previous remote work, list personal folders, and move artifacts into them. Use for requests to publish or share a link, show my sites, find a report, organize hosted work, update an existing artifact, or transfer ownership. Read the identity, permission, and sandbox contract before calling the API.
+description: Help users identify, create when requested, host and share HTML, multi-file websites, ZIPs, PDFs, and Office documents to artifact-site; find previous remote work, list personal folders, and move artifacts into them. Use for requests to publish or share a link, show my sites, find a report, organize hosted work, update an existing artifact, or transfer ownership. Read the identity, permission, and sandbox contract before calling the API.
 ---
 
 # Publishing artifacts to artifact-site
 
-Hand a finished front-end artifact to the platform to host, and get back a `/s/<slug>` share link. **There is no build step** — the artifact is uploaded as is and served as is; the platform does not rewrite your code.
+Help the user host an artifact and collaborate around it through a `/s/<slug>` link. The user may have existing work, an idea, or only this copied prompt. **There is no build step** — the artifact is uploaded as is and served as is; the platform does not rewrite your code.
 
 **Base URL**: written as `$BASE` below. The default is `https://artifact-site.example.com` (the platform rewrites it to its own address when it serves this file; if you still see example.com, this file did not come from the platform — ask the user for the address). If the user explicitly gives another address, use the user's. Strip the trailing `/` before calling the API or building share links, to avoid double slashes.
 
-### Check this Skill's version on first use
+## Start with the user's intent
+
+Follow this order: **identify the work → authorize when needed → continue the requested task → return the link and its actual access state**. Respond in the user's language, including when API messages are English.
+
+| Conversation context | Next action |
+| --- | --- |
+| One clearly identified artifact | Use it; do not ask the user to identify it again. Inspect only relevant files when needed. |
+| Several plausible artifacts | Ask one short question naming the candidates. |
+| Only the copied prompt, with no artifact or request | Ask what the user wants to host, with examples; wait for the answer. |
+| An idea, without existing files | Offer to create it first. Create only when the user's request authorizes that work. |
+| An explicitly selected file is missing | Explain which selected file is unavailable and ask for the correct file or location. |
+| An existing hosted artifact needs changes | Update that artifact and retain its main URL; do not create a duplicate. |
+
+For a new, empty conversation, say the equivalent of:
+
+> What would you like me to host? It could be a web page, report, presentation or another document. You can share an existing file, or tell me what you want to make so we can create it first, then host and share it.
+
+Do not treat the current directory as the user's chosen artifact. Do not scan unrelated directories, announce "no artifact found in /some/path", invent a demo, or initiate authorization just because the generic prompt was pasted. If both intent and identity are missing, clarify intent first. Once the work is identified and ready to host, check the current Agent connection and authorize only if needed.
+
+### Creation, sharing and discovery
+
+Creating an artifact does not authorize sharing it. Web, CLI and MCP default to private creation; always inspect and report the returned `visibility` (administrators can explicitly override deployment defaults). Return the canonical `/s/<slug>` URL. Do not automatically create `/v/` links.
+
+| User intent | Action |
+| --- | --- |
+| Create a report / give me its link | Create privately and state that only authorized people can open it |
+| Share so anyone with the link can open it | Set `visibility: unlisted`; return the same main URL |
+| Publish to Explore / make searchable publicly | Set `visibility: public`, only on explicit request |
+| Make private again | Set `visibility: private`; independent share links remain active |
+| Separate customer review / password / expiry | Explicit advanced share; its comments stay isolated |
+| Stop all external sharing | Set private, list independent shares and revoke the applicable links too |
+
+MCP: `artifact_site_publish` no longer auto-shares. Use `artifact_site_get_visibility` and `artifact_site_set_visibility`. CLI: `artifact-site visibility <slug> [private|unlisted|public]`. HTTP: `GET/PUT /api/sites/<slug>/sharing`, body `{"visibility":"unlisted"}` for ordinary sharing. Only sharing managers may change access.
+
+If creation succeeds but changing access fails, report the existing artifact and retry the state change; never publish a duplicate. Updating content preserves access. Copying a URL never changes access. `unlisted` works are absent from unrelated users' searches and Explore; owners and authorized collaborators can still find their work. Knowing or opening a share link does not make its private artifact discoverable.
+
+New main discussions let artifact readers see comments and require sign-in to post. Pausing comments stops new comments/replies but preserves reading. Historical discussions retain their original visibility. Advanced shares keep separate discussions and their existing view/comment/edit permissions. Version boundaries are unchanged.
+
+The old explicit `share` publish parameter and CLI `--share` remain compatibility options for advanced independent links, with no default share. `share: public` is NOT the same as artifact visibility `public`.
+
+## Check this Skill's version on first use
 
 On the **first API call in each task using this Skill**, capture and inspect both the response
 headers and body. Compare `X-Artifact-Site-Skill-Version` (header names are case-insensitive)
@@ -43,7 +83,7 @@ status as well; a version mismatch does not turn a failed API call into a succes
 
 Skim the limits in section 3 before publishing — **most failures are the artifact itself violating a limit, not a wrong API call**.
 
-> **Shortcut**: if the `artifact-site` CLI is installed (`npm install -g @artifact-site/cli`), `artifact-site login --base $BASE` once and then `artifact-site publish <path>` / `artifact-site update <slug> <path> --expected-version <id>` do everything in sections 1–2 for you (mode selection, chunked upload, share link, optimistic locking). Agents with MCP support connect directly to `$BASE/mcp` over Streamable HTTP, without a CLI install: hosts that implement MCP authorization (ChatGPT, Claude) sign in through the server's OAuth consent page and need no token at all; others carry a personal or operator Bearer token. Use `artifact_site_find` to list your artifacts (no query) or search discoverable work (with query), and `artifact_site_read` to reuse earlier content. Use `artifact_site_publish` / `artifact_site_update` for inline content; for files above the MCP request limit, call `artifact_site_upload_start`, then sequential `artifact_site_upload_write` calls per relative path (zero-based index, base64, at most 256 KiB decoded, `final: true` on each file's last chunk). Finish by calling `artifact_site_publish` with `upload_id` and `share: false` if unshared, or `artifact_site_update` with `slug`, `upload_id` and `expected_version`. All paths are relative uploaded filenames, never paths on the server. `artifact_site_export` returns a manifest, or file bytes when given `path`, `version_id` and `offset`. `artifact_site_connection` reports identity and deployment limits. See `docs/MCP.md` in the repository for the tool catalog and migration. A host that only starts local MCP commands can use the CLI's `artifact-site mcp`, a stdio relay to `$BASE/mcp` with the same tools. The rest of this document is the contract both of them implement.
+> **Shortcut**: if the `artifact-site` CLI is installed (`npm install -g @artifact-site/cli`), `artifact-site login --base $BASE` once and then `artifact-site publish <path>` / `artifact-site update <slug> <path> --expected-version <id>` do everything in sections 1–2 for you (mode selection, chunked upload, private creation, optimistic locking). Agents with MCP support connect directly to `$BASE/mcp` over Streamable HTTP, without a CLI install: hosts that implement MCP authorization (ChatGPT, Claude) sign in through the server's OAuth consent page and need no token at all; others carry a personal or operator Bearer token. Use `artifact_site_find` to list your artifacts (no query) or search discoverable work (with query), and `artifact_site_read` to reuse earlier content. Use `artifact_site_publish` / `artifact_site_update` for inline content; for files above the MCP request limit, call `artifact_site_upload_start`, then sequential `artifact_site_upload_write` calls per relative path (zero-based index, base64, at most 256 KiB decoded, `final: true` on each file's last chunk). Finish by calling `artifact_site_publish` with `upload_id`, or `artifact_site_update` with `slug`, `upload_id` and `expected_version`. All paths are relative uploaded filenames, never paths on the server. `artifact_site_export` returns a manifest, or file bytes when given `path`, `version_id` and `offset`. `artifact_site_connection` reports identity and deployment limits. See `docs/MCP.md` in the repository for the tool catalog and migration. A host that only starts local MCP commands can use the CLI's `artifact-site mcp`, a stdio relay to `$BASE/mcp` with the same tools. The rest of this document is the contract both of them implement.
 
 ### Recommended publishing and recovery
 
@@ -145,7 +185,7 @@ curl -sS -X PUT "$BASE/api/me/folders/assignments" \
 
 `POST $BASE/api/sites`; success always returns **200** (not 201).
 
-### Step one: confirm the identity token (once per machine, per server)
+### Step one: reuse or authorize the current Agent connection
 
 Tokens are issued **per server**: one obtained on `https://a.example` is meaningless on `https://b.example`. Look for this server's token, in this order — the environment first (sandboxes and CI inject it there, and a fresh HOME every session would otherwise mean a sign-in every session), then the per-host file, then the old single-file location:
 
@@ -172,7 +212,9 @@ curl -sS -i "$BASE/api/auth/me" -H "authorization: Bearer $TOKEN"
 
 **Present and verified** → every request from here on carries `-H "authorization: Bearer $TOKEN"`. The published site **belongs to the user directly** (visible and manageable in their account page); no cookie is needed and no claiming afterwards.
 
-**Absent, or refused** → walk the user through a one-time device authorisation (half a minute, and every session on this machine is spared afterwards):
+**Missing or invalid credentials** → authorize the current Agent connection. Browser sign-in alone does not authenticate CLI/MCP. Reuse an already valid connection; for a native MCP connector, use its native OAuth connection flow instead of creating a separate device credential. A 403 or network/server error is not proof of missing identity: diagnose it before asking the user to sign in again.
+
+For CLI/direct HTTP without a valid personal credential, use device authorization below. If `/api/auth/me` reports `oidcEnabled:false`, browser sign-in cannot complete: explain that this deployment needs an operator-configured sign-in or credential, or offer browser upload where policy permits. Never invent a login link or ask for a token in chat.
 
 ```bash
 curl -sS -i -X POST "$BASE/api/device/start"
@@ -180,11 +222,13 @@ curl -sS -i -X POST "$BASE/api/device/start"
 #    "verification_url_manual":"…","user_message":"…","interval":5,"expires_in":600}
 ```
 
-**Paste the `user_message` from the response verbatim into the body of your reply to the user, on its own line, at the very top.** This is the only place in this step where the user can get stuck — if the authorisation link stays buried in command output for the user to dig out, the publish usually dies right here. Do not paraphrase it, do not just say "I need you to authorise this", and do not bury the link in the middle of a sentence.
+**Show the returned authorization link in your user-facing reply before polling.** Localize `user_message` into the user's language; preserve the exact `verification_url`, `verification_url_manual`, `user_code`, and expiry. Render a clickable link, never leave it only in tool output. Explain what happens next, for example:
 
-When the user is running you on their own computer (macOS / Linux / desktop Windows), **open the authorisation page for them while you are at it**: `open <verification_url>` (`xdg-open` on Linux, `start` on Windows). Even if that succeeds, still paste `user_message` — in a sandbox, a headless environment or a remote session that command silently does nothing, and you cannot tell the difference.
+> Please [sign in and authorize this connection](<verification_url>). Once you approve, I'll continue hosting and sharing the work you requested. While this connection remains authorized, later requested hosting and sharing operations can use it without signing in again.
 
-Then poll with the `device_code` every 5 seconds (for up to 10 minutes), and tell the user you are waiting for them to click "Allow":
+Also include the returned manual URL, code and expiry as a fallback. Do not promise permanent authorization, access on other devices, or automatic public sharing. On the user's computer, you may open the returned URL through the available browser tool; the visible link is still required in headless or remote environments.
+
+Retain the pending artifact, requested operation and sharing scope while waiting. Poll using the response's `interval` and `expires_in` (fallback: 5 seconds and 600 seconds if omitted), respecting rate-limit or slower-poll responses. Tell the user that approval will let you continue without them pasting the prompt again:
 
 ```bash
 curl -sS -X POST "$BASE/api/device/poll" -H 'content-type: application/json' \
@@ -192,15 +236,17 @@ curl -sS -X POST "$BASE/api/device/poll" -H 'content-type: application/json' \
 # not clicked yet → {"status":"pending"}; allowed → {"status":"approved","token":"ahp_…","user":{"email":"…"}}
 ```
 
-Once you have the `token`, **store it immediately — the plaintext is shown only this once** — under this server's host, and report `user.email` to the user so they can confirm which identity is bound:
+Once you have the `token`, **store it immediately — the plaintext is shown only this once** — under this server's host, report `user.email` so the user can confirm the bound identity, and automatically resume the exact pending task within the user's request. Do not ask the user to repeat the prompt or approve the same task again:
 
 ```bash
 mkdir -p "$HOME/.config/artifact-site/tokens" && printf %s '<token>' > "$HOME/.config/artifact-site/tokens/$HOST" && chmod 600 "$HOME/.config/artifact-site/tokens/$HOST"
 ```
 
-If `$HOME` does not survive between your sessions (a sandbox rebuilt each time), say so to the user: the platform can set `ARTIFACT_SITE_TOKEN` for them once, and this step never comes back.
+If the authorization expires, stop polling and retain the pending task. Offer a fresh authorization link; on retry, start a new grant without asking the user to restate the work. Revoked credentials require reconnection. A denied authorization must not trigger repeated sign-in requests.
 
-Only fall back to anonymous publishing when the user **explicitly declines to bind** (or the authorisation times out and the user does not want to retry): modifications rely on a cookie, and ownership can be transferred by its authorized owner or administrator (see below). A deployment may also give anonymous sites an expiry: the create response then carries `expiresAt` (epoch ms; null = no clock) — say so when delivering the link, and explain original-browser sign-in or authorized ownership transfer.
+Credentials can be reused only while valid in the current client/environment. If `$HOME` does not survive between sessions, explain that limitation; never promise that approval covers future sandboxes or devices. Authentication does not grant consent to broaden artifact access: default to private and, if the requested audience is unclear, ask once before changing sharing.
+
+Offer anonymous publishing only where deployment policy permits and the user **explicitly chooses it**. Declining authorization or letting it expire is not consent to publish anonymously: modifications rely on a cookie, and ownership can be transferred by its authorized owner or administrator (see below). A deployment may also give anonymous sites an expiry: the create response then carries `expiresAt` (epoch ms; null = no clock) — say so when delivering the link, and explain original-browser sign-in or authorized ownership transfer.
 
 ### Which mode to pick
 
@@ -294,7 +340,7 @@ Account-owned creation returns:
 Authenticated publication defaults to the `init` tenant; anonymous artifacts belong to `anonymous`.
 Use `X-Artifact-Tenant: <id>` to select another tenant where the account is an active member. This
 header also applies when starting a chunked upload. Signing in does not claim existing anonymous
-artifacts; claiming is explicit in Workspaces and requires a destination tenant.
+artifacts; claiming is explicit from My sites and uses the account’s default publishing tenant.
 
 Permanent site editors may publish new versions, but cannot rename, roll back, manage sharing or
 manage members. Site administrators may manage sharing and editor memberships; ownership transfer,
@@ -307,44 +353,25 @@ When using link-granted access through an API or MCP, supply **that exact link t
 `X-Artifact-Share: <token>`. Editable links require a signed-in account and grant no member-management
 rights. Membership and sharing are independent: revoking one does not revoke the other.
 
-### After creating the site, create a share link too
+### Ordinary sharing uses the main address
 
-`$BASE/s/<slug>` is **the site's own address**, and only the site's owner (the user the token is bound to, or the creating cookie when anonymous) can open it. New sites on this deployment are **private** — anyone else who gets this address sees a 404, so sending it out as is means the recipient cannot open it.
-
-So after creating the site, ask for a share link and send **that** to the people who should see it:
+Return `$BASE/s/<slug>` and its current visibility after creation. Keep it private unless the user asks to open access. To share with anyone holding the link:
 
 ```bash
 curl -sS -H "authorization: Bearer $TOKEN" \
-  -X POST "$BASE/api/sites/<slug>/shares" \
-  -H 'content-type: application/json' \
-  -d '{"policy":"public"}'
-# for an anonymous site use -b ah-cookies.txt -H "origin: $BASE" instead
+  -X PUT "$BASE/api/sites/<slug>/sharing" \
+  -H 'content-type: application/json' -d '{"visibility":"unlisted"}'
 ```
 
-```json
-{"share":{"id":"…","policy":"public"},"token":"…","url":"https://…/v/…"}
-```
+The address and main discussion stay unchanged. To inspect access, GET the same endpoint. Copying the address does not change access. `public` additionally enables public discovery; it is not ordinary link sharing.
 
-**`policy` must be written explicitly.** Left out, it defaults to `login`, and that link then requires a login to open. Four levels:
+### Advanced independent links
 
-| policy | Who can open it |
-| --- | --- |
-| `public` | Anyone with the link, no login |
-| `login` | Any logged-in user (**the default when policy is omitted**) |
-| `email` | Only the named email addresses |
-| `passcode` | Whoever enters the right passcode (the response carries the generated code back) |
+Only when requested, POST `/api/sites/<slug>/shares` with an explicit `policy` (`public`, `login`, `people`, or `passcode`), optional `mode` (`view`, `comment`, `edit`) and expiry/version settings. This creates a `/v/<token>` entrance with its own isolated discussion. It does not change the main address's visibility. List existing links through GET `/api/sites/<slug>/shares`; DELETE `/api/sites/<slug>/shares/<shareId>` revokes one. Creating a replacement does not revoke the old link.
 
-The `url` in the response is a full address, and **this is the one to give the user**. The `token` is readable only in this one response; if it is lost, create a new one
-(which is also exactly how an old link is revoked).
+Use `artifact_site_share` for advanced creation and `artifact_site_revoke_share` for explicit revocation. CLI equivalents are `share` and `revoke-share`. If all external sharing must stop, make the main link private and revoke independent links. Named memberships remain separate authorizations.
 
-> If new sites on this deployment are public by default (usually the case on an intranet), `$BASE/s/<slug>` itself can be sent directly.
-> When unsure, verify once as described in section 4 below instead of guessing.
-
-### What the three kinds of address are
-
-- `$BASE/s/<slug>` — the site itself, with the platform chrome (title, version history, edit entry). On a private deployment only the owner and the people it is shared with can open it.
-- `$BASE/v/<token>` — the share link, **the one for readers** (the policy decides who can open it).
-- `$BASE/api/preview/<slug>` — the raw artifact, suitable for embedding in an iframe. With a trailing slash it **308-redirects** to the form without one and **drops the query string**; use the slash-free form directly in scripts.
+`/api/preview/` serves sandboxed artifact resources internally. Never present it as a user-facing share URL. Presentation mode uses `/s/<slug>?presentation=1` or the corresponding `/v/<token>?presentation=1` and retains access checks.
 
 ## 2. Making changes after publishing
 
@@ -507,9 +534,18 @@ PY
 
 - Links to a PDF in the uploaded tree open the platform's PDF.js reader; use relative file
   paths. Byte fetches and Range requests still return the PDF, and the reader offers a download.
-- Links to the platform's exact `/`, `/me`, or `/explore` routes in the main viewer ask the reader
-  to continue in the host page so browser sign-in works. Do not embed the platform UI in the
-  artifact or weaken sandbox permissions to share its login.
+- Ordinary links to the platform's `/`, `/me`, `/explore`, `/c/<token>`, `/s/<slug>`, or
+  `/v/<token>` routes ask the reader to continue through the host so browser sign-in works.
+  Use the deployment's base path when present. Main, shared and presentation viewers support
+  same-tab links, `target="_blank"`, middle-click and Ctrl/Cmd/Shift-click. Collection search and
+  folder filters, artifact version/collection context, presentation mode, and comment deep links
+  (`thread`, `message`, `comments=1` or `comments=all`, and `#comment=<thread-id>`) are preserved after validation.
+  Links that stop event propagation still use the host; links that cancel activation with
+  `preventDefault()` keep their own behavior.
+  Prefer ordinary anchors: direct `window.open()` calls and the browser's context-menu commands
+  bypass this click bridge and can create tabs that inherit the sandbox, even after reload.
+  An already affected tab must be reopened from outside the preview. Do not embed the platform
+  UI in the artifact or weaken sandbox permissions to share its login.
 
 ### Usable but not persistent
 
@@ -543,39 +579,28 @@ The response body is JSON `{"error":"…"}`. **Read the message before deciding*
 
 Checks run in the order **429 → 401/403 → 413 → parsing**, so with bad credentials you never see a size error.
 
-**Verify once yourself after a successful publish**; do not stop at the 200:
+**Verify once after a successful publish**. Use authenticated `artifact_site_get_site` or `GET /api/sites/<slug>` to verify the intended version and visibility. For a private artifact, an unauthenticated `/s/<slug>` returning 404 is expected; do not broaden access to make a verification pass.
 
-```bash
-# Verify without credentials — this is what the user sees
-curl -sS -o /dev/null -w '%{http_code}\n' "$BASE/v/<token>"     # share link, expect 200
-curl -sS -o /dev/null -w '%{http_code}\n' "$BASE/s/<slug>"      # site address, 404 on a private deployment
-```
-
-**Do not verify with `-b ah-cookies.txt`**: with the owner's cookie everything is 200, which verifies nothing.
-Hand the share link to the user only after it returns 200. To check that the artifact really renders (no blank page), it is best to fetch `$BASE/api/preview/<slug>` once more and confirm the key content is there.
+After explicitly enabling `unlisted` or `public`, check `/s/<slug>` without owner credentials and confirm it opens. For an advanced link, verify its configured audience (password/login links are expected to show a gate). Keep internal `/api/preview/` resource URLs out of the delivery.
 
 ## 5. Delivering to the user
 
-For a token-based publish (the default path), two things are enough:
+For account-authenticated publication, deliver:
 
-1. **The share link** (`/v/<token>`; on a public deployment give `/s/<slug>` directly)
-2. The `slug`, for later changes
+1. **The main artifact link** (`/s/<slug>`) and its actual access state. Say **private** when only authorized people can open it. Creation alone does not authorize sharing.
+2. The `slug`, for later changes.
 
-The site is already under the user's account; the user can see it and edit it themselves in their account page, and there is no credential to keep.
+When asked to share normally, explicitly set `unlisted`, then return the same main link. When asked to publish to Explore/search, explicitly set `public`. Create an advanced independent `/v/<token>` link only for an explicit independent audience, expiry, password or isolated discussion request, and label its isolation clearly.
 
-For an anonymous publish (when the user declined to bind), give at least three things:
+The site belongs to the authenticated user's account; no management credential needs to be pasted into chat.
 
-1. **The share link**
-2. **The location of the credential file** (e.g. `ah-cookies.txt`), stating clearly: **keep this file: without it, you lose this publishing session's access; an administrator must help recover an unowned site**
-3. The `slug`
-
-Do not paste the `editToken` into the conversation body — it is equivalent to the right to modify this site. Write it to a file, or tell the user to keep it safe.
+For anonymous publication, also provide the credential file location (for example `ah-cookies.txt`) and explain that losing both the creating session and saved management token requires administrator recovery. Never paste `editToken` into the conversation or a reader URL.
 
 ### Attaching an unowned site to an account
 
 **A site published with a personal token is under that user's account from birth; skip this section.** Anonymous publications, operator-token publications and historical unowned sites may need ownership assignment or transfer — ask proactively when delivering: "Do you want to attach this site to your account?" If not, stop here; if yes, use the creating session to transfer ownership, or ask an administrator to assign an unowned site as described below. **Do not improvise with "fork a copy and delete the old site"**: a fork copies only the current version, the history is cut off, the slug changes, and every link already sent out becomes invalid.
 
-**Claim from the creating browser in Workspaces.** Sign in there, select an active destination tenant, then explicitly claim the anonymous artifacts. This uses the original anonymous cookie plus the account session; neither a token nor a localStorage key is ownership proof. If the creating cookie is unavailable, ask an administrator to assign the unowned site.
+**Claim from My sites in the creating browser.** Sign in there, open the browser-artifact claim notice, review the default publishing tenant shown, then explicitly confirm adding the artifacts to the account. This uses the original anonymous cookie plus the account session; neither a token nor a localStorage key is ownership proof. If the creating cookie is unavailable, ask an administrator to assign the unowned site.
 
 An account owner can transfer an already-owned site through `POST /api/sites/<slug>/ownership` with `{"email":"verified account email"}`. The destination must be an active member of the same tenant. Transfer retires anonymous tokens without changing the slug, versions, visibility or shares. Disown is disabled (`410`).
 
@@ -586,14 +611,15 @@ Signing in from the original creating browser can still adopt that browser's own
 #### If the creating session is lost: ask the user to contact an administrator
 
 For an operator-created or historical unowned site, tell the user to ask an administrator to
-open **Administration → Sites → Assign owner** and enter the verified email of their existing,
-active account. Provide the site address and intended recipient email so the administrator can
+open **Administration → Site actions**, load the known site address or ID with a reason,
+then choose **Assign owner** and enter the verified email of their existing, active account
+and a reason for the assignment. Provide the site address and intended recipient email so the administrator can
 check the request. This keeps the original address and version history; existing owners cannot
 be overwritten through assignment.
 
 A personal Agent token does not carry email-administrator privileges. Do not retry the retired
 claim endpoint or ask the user to paste an administrator credential into chat. Email administrators
-can use the console even when PUBLISH_API_TOKEN is unset. Administrator API instructions are in
+can use these forms even when PUBLISH_API_TOKEN is unset. Administrator API instructions are in
 SELFHOST.md; this recovery step requires an authorized administrator.
 
 ## 6. Finding and reading sites that already exist
@@ -753,3 +779,59 @@ Uploads retain the 5 MiB source limit, 16 million decoded pixel limit and four i
 message. If re-encoding exceeds the storage limit, the server proportionally downsizes
 within those limits and reports `x-artifact-image-resized: true` on the upload response.
 This status is transient; stored attachment dimensions describe the resulting image.
+
+Access inspection: `artifact_site_get_visibility`. Main access: `artifact_site_set_visibility`. Independent revocation: `artifact_site_revoke_share`.
+
+## Directory-first packages (capability `uploadLimits.packageUploads`)
+
+For a folder, open `POST /api/uploads` with `{"package":{"source":"folder","directories":["empty"]}}`.
+PUT each file as usual, preserving its path, then commit. The directory list preserves empty folders.
+Servers advertise `uploadLimits.packagePaths: 1` when packages accept hidden, `.git`, and
+`node_modules` paths. `packageUploads: 1` alone does not imply this support; older servers
+require clients to retain their legacy directory filtering.
+A one-file folder remains a package. For ZIP/RAR/7z/TAR/TAR.GZ/TGZ, open with
+`{"package":{"source":"archive","name":"report.7z"}}`, PUT the unchanged archive bytes to
+`/api/uploads/<versionId>/files/original`, then commit. The default compressed limit is 100 MiB;
+read `uploadLimits.archiveMaxBytes` from `/api/auth/me`. Archive PUTs are streamed, not multipart.
+A processing 409/503 can be retried; use the existing idempotency protocol for commit recovery.
+
+MCP `upload_start` accepts the same `package` object. `upload_write` can transfer archive bytes
+in its existing 256 KiB chunks under path `original`; commit only after the final chunk.
+New inline multi-file MCP publishes use folder packages. Legacy API modes remain compatible.
+
+The root is always a generated directory. HTML/HTM files render inside the sandbox; other files
+are listed without individual download actions. Whole-package downloads require
+`site.source.export`: `/api/sites/<slug>/download?version=<id>` returns the retained original
+archive or a ZIP for folder uploads. `/export` continues to return a source ZIP, excluding system
+assets. Do not edit generated pages or package files through `/edit`; replace the complete version.
+Existing versions are unchanged. Original archives count toward storage quota and are removed
+with their version. OS metadata excluded from the rendered tree remains in original downloads.
+
+### Asynchronous package publication
+
+For archive/folder sessions, servers advertising `uploadLimits.asyncPackages: 1` accept
+`POST /api/uploads/<versionId>/commit?async=1`. A 202 response means accepted, not published.
+Poll `GET /api/uploads/<versionId>` every few seconds until `status: completed`; use its
+`result` for the URL. Queued/processing tasks survive disconnects and server restarts.
+For `failed` with `retryable: true`, POST to `/api/uploads/<versionId>/retry` and keep
+polling; do not upload the same bytes again. Recovery lasts six hours from upload start.
+The CLI waits and reports stages; rerun the same command after disconnecting to resume.
+MCP publish/update returns the task; use `artifact_site_upload_status` and, when allowed,
+`artifact_site_upload_retry`. Perform requested sharing only after publication completes.
+Old servers/clients retain synchronous commit behavior when async support is absent.
+
+
+### Resumable archive bytes
+
+When `/api/auth/me` advertises `uploadLimits.archiveChunks === 1`, archive packages
+can use `PUT /api/uploads/{versionId}/chunks?index=0&final=0` with binary bodies up to
+`archiveChunkBytes` (4 MiB). Send indices sequentially; set `final=1` on the last part.
+Use `GET /api/uploads/{versionId}` to recover accepted `partialFiles[].chunks` byte
+counts and SHA-256 receipts. Verify the selected file's matching prefix before skipping
+accepted bytes. Replaying an identical part is safe; changing accepted bytes is rejected.
+The final part only seals the archive. Submit with `commit?async=1`, then poll processing
+status; assembly happens in the background before extraction. Existing whole-file PUTs
+remain supported, but should not be mixed with chunks in the same archive session.
+MCP `upload_write` keeps its 256 KiB message limit and `final:true`; archive assembly is
+also deferred until publish/update. CLI automatically resumes its journal; rerun the same
+command and operation key after a transfer interruption.

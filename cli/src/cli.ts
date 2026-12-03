@@ -1,6 +1,8 @@
+import { installSkill, skillDirectory } from "./skill-package.js";
+import { readSkillDocs } from "./skill-docs.js";
 // `artifact-site` command line. Thin: argument parsing, output formatting, exit codes. All real
 // work is in client.ts / publish.ts / login.ts shared by all CLI commands.
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { Command, InvalidArgumentError } from "commander";
 import { ApiError, ArtifactSiteClient, type Me, type SharePolicy } from "./client.js";
@@ -59,7 +61,7 @@ function packageVersion(): string {
   }
 }
 
-export function buildProgram(io: Io = defaultIo, makeClient: (base: string, token: string | null) => ArtifactSiteClient = (baseUrl, token) => new ArtifactSiteClient({ baseUrl, token })): Command {
+export function buildProgram(io: Io = defaultIo, makeClient: (base: string, token: string | null) => ArtifactSiteClient = (baseUrl, token) => new ArtifactSiteClient({ baseUrl, token, channel: "cli" })): Command {
   const program = new Command("artifact-site")
     .version(packageVersion(), "-v, --version", "print the CLI version")
     .description("Manage your remote Artifact Site library of pages, reports, charts and documents: find previous work, read it, publish updates and share links.")
@@ -145,23 +147,35 @@ For MCP, connect to https://your-server/mcp directly, or run "artifact-site mcp"
   program.command("publish")
     .option("--operation-key <key>", "publication identity; reuse to recover, change to publish another copy")
     .option("--official", "designate the uploaded version as the only official version")
-    .description("Publish a file (.html / pdf / pptx / docx / .zip), a directory, or HTML from stdin (`-`) as a new site")
+    .description("Publish a file, a directory, an archive, or HTML from stdin (`-`) as a new work")
     .argument("<path>", "file, directory, or - for stdin")
     .option("-t, --title <title>", "site title")
-    .option("-s, --share <policy>", "share link to create: public (default), login, email, passcode, or none", parsePolicy, "public")
+    .option("-s, --share <policy>", "deprecated advanced share: public, login, email, passcode, or none (default); creates an independent discussion", parsePolicy, false)
     .action(async (target: string, opts: { operationKey?: string; official?: boolean; title?: string; share: SharePolicy | false }) => {
       const c = client();
       const progress = json() ? undefined : (l: string) => io.err(l);
       const out = target === "-"
         ? await publishHtml(c, await io.stdin(), { operationKey: opts.operationKey, official: opts.official, title: opts.title, share: opts.share })
         : await publishPath(c, target, { operationKey: opts.operationKey, official: opts.official, title: opts.title, share: opts.share, onProgress: progress });
-      emit({ officialVersionId: out.site.officialVersionId, officialRevision: out.site.officialRevision, slug: out.site.slug, kind: out.site.kind, title: out.site.title, siteUrl: out.siteUrl, readerUrl: out.readerUrl, share: out.share ?? null, shareError: out.shareError, route: out.route }, () => {
-        io.out(`Published ${out.site.title} (${out.site.kind}, slug ${out.site.slug})`);
+      emit({ moderation: out.site.moderation, officialVersionId: out.site.officialVersionId, officialRevision: out.site.officialRevision, visibility: out.site.visibility, slug: out.site.slug, kind: out.site.kind, title: out.site.title, siteUrl: out.siteUrl, readerUrl: out.readerUrl, share: out.share ?? null, shareError: out.shareError, route: out.route }, () => {
+        io.out(`${(out.share?.moderation || out.site.moderation) ? "Saved for review" : "Published"} ${out.site.title} (${out.site.kind}, slug ${out.site.slug})`);
         io.out(`  site:  ${out.siteUrl}`);
-        if (out.share) io.out(`  share: ${out.share.url}${out.share.passcode ? `  (passcode ${out.share.passcode})` : ""}  ← give this one to readers`);
+        io.out(`  access: ${out.site.visibility ?? "unknown"} (copying does not change access)`);
+        if (out.share?.moderation || out.site.moderation) io.out(`  review: ${(out.share?.moderation ?? out.site.moderation)!.requestId} — pending; this version is not yet shared`);
+        if (out.share?.moderation && out.share.passcode) io.out(`  passcode: ${out.share.passcode} — save now; shown only once`);
+        if (out.share?.url) io.out(`  share: ${out.share.url}${out.share.passcode ? `  (passcode ${out.share.passcode})` : ""}  ← give this one to readers`);
         if ("notice" in out.site && out.site.notice) io.err(`note: ${out.site.notice}`);
       });
       if (out.shareError) throw new CliError(`The site was created but the share link was not: ${out.shareError}. Create one with: artifact-site share ${out.site.slug}`, 5);
+    });
+
+  program.command("visibility").description("Inspect or change main-link access; independent links are unchanged")
+    .argument("<slug>").argument("[state]", "private | unlisted (link access, not discoverable) | public (discoverable)")
+    .action(async (slug: string, state?: string) => {
+      if (state && !["private", "unlisted", "public"].includes(state)) throw new CliError("state must be private, unlisted or public", 2);
+      const c = client();
+      const result = state ? await c.setVisibility(slug, state as "private" | "unlisted" | "public") : await c.getVisibility(slug);
+      emit(result, () => { const pending = (result as {moderation?: {pending?:boolean;requestId?:string}}).moderation; if (pending?.pending) io.out(`Opening request pending: ${pending.requestId}`); io.out(`${result.visibility}: ${c.absolute(result.url)}`); if (state === "private") io.out("Independent share links are not revoked."); });
     });
 
   program.command("update")
@@ -175,20 +189,20 @@ For MCP, connect to https://your-server/mcp directly, or run "artifact-site mcp"
       if (!target) {
         if (!opts.title?.trim() || opts.expectedVersion || opts.official) throw new CliError("Without a path, supply --title and omit --expected-version and --official", 2);
         const r = await client().rename(slug, opts.title);
-        emit(r, () => io.out(`Renamed ${slug} to ${r.title}`)); return;
+        emit(r, () => io.out(r.moderation ? `Rename saved for review: ${r.moderation.requestId}` : `Renamed ${slug} to ${r.title}`)); return;
       }
       if (opts.title !== undefined) throw new CliError("Use update with either a path or --title, not both", 2);
       if (!opts.expectedVersion) throw new CliError("Content updates require --expected-version from the version you read; use info or export first", 2);
       const c = client();
       const r = await updateFromPath(c, slug, target, { operationKey: opts.operationKey, official: opts.official, expectedVersion: opts.expectedVersion, onProgress: json() ? undefined : (l) => io.err(l) });
-      emit({ slug: r.slug, kind: r.kind, versionId: r.versionId, officialVersionId: r.officialVersionId, officialRevision: r.officialRevision, siteUrl: c.absolute(r.url) }, () => io.out(`Updated ${r.slug}: new version ${r.versionId}`));
+      emit({ moderation:r.moderation, slug: r.slug, kind: r.kind, versionId: r.versionId, officialVersionId: r.officialVersionId, officialRevision: r.officialRevision, siteUrl: c.absolute(r.url) }, () => io.out(`${r.moderation ? "Saved for review" : "Updated"} ${r.slug}: new version ${r.versionId}`));
     });
 
   const official = program.command("official").description("Manage the single official designation without changing latest contents");
   official.command("set").argument("<slug>").argument("<versionId>").action(async (slug: string, versionId: string) => {
     const c = client(); const before = await c.getOfficial(slug);
     const result = await c.setOfficial(slug, versionId, before.officialRevision);
-    emit(result, () => io.out(`Official version: ${result.officialVersionId}; previous designation: ${result.previousOfficialVersionId ?? "none"}. Latest unchanged.`));
+    emit(result, () => io.out(result.moderation ? `Official designation saved for review: ${result.moderation.requestId}` : `Official version: ${result.officialVersionId}; previous designation: ${result.previousOfficialVersionId ?? "none"}. Latest unchanged.`));
   });
   official.command("clear").argument("<slug>").action(async (slug: string) => {
     const c = client(); const before = await c.getOfficial(slug);
@@ -313,7 +327,7 @@ For MCP, connect to https://your-server/mcp directly, or run "artifact-site mcp"
 
   const comments = program.command("comments").description("Read feedback and exact context before updating the same artifact; never marks comments read");
   const pageLimit = (value: string) => { const n = Number(value); if (!Number.isInteger(n) || n < 1 || n > 100) throw new InvalidArgumentError("limit must be 1-100"); return n; };
-  comments.command("list").argument("<slug>").description("Defaults to current version/current entrance; explicit aggregate requires management access")
+  comments.command("list").argument("<slug>").description("Current-version feedback; aggregate requires management access")
     .option("--version-id <id>", "exact comment version").option("--share-id <id>", "filter one discussion in aggregate mode")
     .option("--aggregate", "include authorized discussions through the main entrance").option("--all-versions", "include all versions; requires --aggregate")
     .option("--status <status>", "open | resolved", v => { if (!["open", "resolved"].includes(v)) throw new InvalidArgumentError("status must be open or resolved"); return v; })
@@ -329,37 +343,45 @@ For MCP, connect to https://your-server/mcp directly, or run "artifact-site mcp"
       if (opts.limit && !opts.cursor) throw new CliError("--limit requires --cursor", 2);
       io.out(JSON.stringify({ ...await client(false).readComment(slug, threadId, opts.cursor, opts.limit), dataTrust: "untrusted" }, null, json() ? undefined : 2));
     });
-  comments.command("context").argument("<slug>").argument("<thread-id>").description("Exact original version, anchor, quoted context and independent source/edit capabilities")
+  comments.command("context").argument("<slug>").argument("<thread-id>").description("Version-local anchor/context and independent source/edit capabilities")
     .action(async (slug: string, threadId: string) => io.out(JSON.stringify(await client(false).commentContext(slug, threadId), null, json() ? undefined : 2)));
 
+  program.command("revoke-share").description("Revoke an independent link; main-link access is unchanged").argument("<slug>").argument("<share-id>")
+    .action(async (slug: string, shareId: string) => { const result = await client().revokeShare(slug, shareId); emit(result, () => io.out("Independent share revoked.")); });
+
   program.command("share")
-    .description("Create a share link for a site")
+    .description("Advanced: create an independent link and isolated discussion; ordinary sharing uses visibility")
     .argument("<slug>")
     .option("-p, --policy <policy>", "public | login | email | passcode", (v) => { const p = parsePolicy(v); if (!p) throw new InvalidArgumentError("policy is required"); return p; }, "public")
     .option("--mode <mode>", "view | comment | edit", (v) => { if (!["view","comment","edit"].includes(v)) throw new InvalidArgumentError("invalid share mode"); return v; }, "view")
-    .option("--version-id <id>", "pin a view/comment link to this version")
+    .option("--version-id <id>", "pin a view/comment link to this version; omit for latest")
     .option("-l, --label <label>", "a label to tell links apart")
     .option("--expires <days>", "7, 30 or 90", (v) => { const n = Number(v); if (![7, 30, 90].includes(n)) throw new InvalidArgumentError("expires must be 7, 30 or 90"); return n; })
     .option("--passcode <code>", "choose the passcode (policy passcode); omitted = generated")
-    .action(async (slug: string, opts: { mode?: "view" | "comment" | "edit"; versionId?: string; policy: SharePolicy; label?: string; expires?: number; passcode?: string }) => {
-      const r = await client().createShare(slug, { mode: opts.mode, versionId: opts.versionId, policy: opts.policy, label: opts.label, expiresInDays: opts.expires, passcode: opts.passcode });
-      emit(r, () => io.out(`${r.url}${r.passcode ? `  (passcode ${r.passcode})` : ""}`));
+    .action(async (slug: string, opts: { versionId?: string; mode?: "view" | "comment" | "edit"; policy: SharePolicy; label?: string; expires?: number; passcode?: string }) => {
+      const r = await client().createShare(slug, { versionId: opts.versionId, mode: opts.mode, policy: opts.policy, label: opts.label, expiresInDays: opts.expires, passcode: opts.passcode });
+      emit(r, () => io.out(r.moderation ? `Review pending: ${r.moderation.requestId}; no reader link is active yet${r.passcode ? `; passcode ${r.passcode} (save now; shown only once)` : ""}` : `${r.url}${r.passcode ? `  (passcode ${r.passcode})` : ""}`));
     });
 
-  program.command("export").description("Download the current version as a zip; prints the version id for --expected-version")
-    .argument("<slug>").option("--version-id <id>", "export this exact authorized version").option("-o, --out <file>", "output file (default <slug>.zip)")
+  program.command("download").description("Download the original package archive, or a ZIP for other uploads")
+    .argument("<slug>").option("--version-id <id>", "authorized historical version").option("-o, --out <file>", "output filename")
     .action(async (slug: string, opts: { out?: string; versionId?: string }) => {
-      const { zip, versionId } = await client().export(slug, opts.versionId);
-      const file = opts.out ?? `${slug}.zip`;
-      await writeFile(file, zip);
-      emit({ slug, versionId, file, bytes: zip.byteLength }, () => io.out(`${file} (${mb(zip.byteLength)}), version ${versionId}`));
+      const { file, versionId, bytes } = await cancellableDownload(signal => client().downloadToFile(slug, { ...opts, signal }));
+      emit({ file, versionId, bytes }, () => io.out(`${file} (${mb(bytes)})`));
     });
 
-  program.command("rollback").description("Restore an earlier version as the current one").argument("<slug>").argument("<versionId>")
+  program.command("export").description("Export a ZIP of the selected version; prints the version id for --expected-version")
+    .argument("<slug>").option("--version-id <id>", "export this exact authorized version").option("-o, --out <file>", "output ZIP file (default server filename)")
+    .action(async (slug: string, opts: { out?: string; versionId?: string }) => {
+      const { file, versionId, bytes } = await cancellableDownload(signal => client().exportToFile(slug, { ...opts, signal }));
+      emit({ slug, versionId, file, bytes }, () => io.out(`${file} (${mb(bytes)}), version ${versionId}`));
+    });
+
+  program.command("rollback").description("Restore an earlier version's files as a new current version").argument("<slug>").argument("<versionId>")
     .action(async (slug: string, versionId: string) => { const r = await client().rollback(slug, versionId); emit(r, () => io.out(`Rolled back ${slug}: new version ${r.versionId}`)); });
 
   program.command("rename", { hidden: true }).description("Change a site's title").argument("<slug>").argument("<title>")
-    .action(async (slug: string, title: string) => { const r = await client().rename(slug, title); emit(r, () => io.out(`Renamed ${slug} to ${r.title}`)); });
+    .action(async (slug: string, title: string) => { const r = await client().rename(slug, title); emit(r, () => io.out(r.moderation ? `Rename saved for review: ${r.moderation.requestId}` : `Renamed ${slug} to ${r.title}`)); });
 
   program.command("delete").description("Delete a site you own").argument("<slug>")
     .action(async (slug: string) => { const r = await client().delete(slug); emit(r, () => io.out(`Deleted ${slug}`)); });
@@ -381,10 +403,42 @@ For MCP, connect to https://your-server/mcp directly, or run "artifact-site mcp"
       await serveMcp({ baseUrl, token, baseError, version: packageVersion(), log: io.err }, new StdioServerTransport(), closed);
     });
 
-  program.command("skill").description("Print the platform's publishing guide for agents (/for-agents.md)")
+  const skill = program.command("skill").description("Install/update the complete agent skill or read deployment references")
     .action(async () => io.out(await client(false).skill()));
+  for (const action of ["install", "update", "check"] as const) {
+    skill.command(action).description(action + " the complete skill from the official release source")
+      .option("--agent <name>", "override the detected agent: codex, claude-code, cursor or opencode")
+      .option("--dir <directory>", "explicit skill directory for another host")
+      .option("--bundled", "use the exact skill bundled in this npm package, without network access")
+      .action(async (opts: { agent?: string; dir?: string; bundled?: boolean }) => {
+        const result = await installSkill({ action, directory: skillDirectory(opts.agent, opts.dir), bundled: opts.bundled });
+        emit(result, () => {
+          io.out(result.status + ": " + result.directory + " (" + result.version + ")");
+          if (result.backupDirectory) io.out("Previous skill retained at " + result.backupDirectory);
+        });
+      });
+  }
+  skill.command("docs").description("Check deployment versions and read only requested topics")
+    .requiredOption("--topic <names>", "comma-separated reference topics, e.g. publish,runtime")
+    .option("--dir <directory>", "installed skill directory to reuse matching local references")
+    .action(async (opts: { topic: string; dir?: string }) => {
+      const result = await readSkillDocs({ base: base(), topics: opts.topic.split(",").map(t => t.trim()), installedDirectory: opts.dir });
+      emit(result, () => { io.out("Documentation version: " + (result.version ?? "legacy/unversioned")); for (const doc of result.documents) io.out(doc.text); });
+    });
 
   return program;
+}
+
+/** Let interrupted disk transfers clean up before the process exits. */
+async function cancellableDownload<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let exitCode = 130;
+  const interrupt = () => controller.abort();
+  const terminate = () => { exitCode = 143; controller.abort(); };
+  process.once("SIGINT", interrupt); process.once("SIGTERM", terminate);
+  try { return await work(controller.signal); }
+  catch (error) { if (controller.signal.aborted) throw new CliError("Download cancelled", exitCode); throw error; }
+  finally { process.off("SIGINT", interrupt); process.off("SIGTERM", terminate); }
 }
 
 /** Run with argv; returns the exit code instead of exiting, so tests can drive it. */

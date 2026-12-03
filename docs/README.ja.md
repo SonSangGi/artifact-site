@@ -34,7 +34,7 @@
 
 artifact-site はセルフホストすることも、Lexmount がホストするクラウド版を利用することもできます。
 
-> **[クラウド版を利用する](https://artifact-site.app.lexmount.com/)** — Lexmount がホストするため、自分でデプロイする必要はありません。ファイルをドラッグ＆ドロップするだけで公開され、共有リンクを取得できます。サインインせずにアップロードすることも、**Google または GitHub でサインイン**して、サイトを保存し、フォルダーで整理し、各リンクを開ける人を管理することもできます。
+> **[クラウド版を利用する](https://yours.lexmount.com/artifact-site)** — Lexmount がホストするため、自分でデプロイする必要はありません。ファイルをドラッグ＆ドロップするだけで公開され、共有リンクを取得できます。サインインせずにアップロードすることも、**Google または GitHub でサインイン**して、サイトを保存し、フォルダーで整理し、各リンクを開ける人を管理することもできます。
 >
 > 匿名でアップロードした内容は数日で期限切れになります。
 
@@ -88,7 +88,7 @@ Web プロジェクトはアップロード前に静的ファイルへビルド�
 
 ## クイックスタート（ローカル環境）
 
-インストール不要の[クラウド版](https://artifact-site.app.lexmount.com/)を利用できます。ローカルにデプロイするには、以下の 3 コマンドを実行します。Git、Make、Bash、Docker 24 以上、Compose プラグイン 2.24 以上が必要です。macOS では Docker Desktop を、Windows では Docker Desktop の WSL 連携を有効にした WSL2 を使って実行してください。Node、ドメイン、認証プロバイダーの設定は不要です。
+インストール不要の[クラウド版](https://yours.lexmount.com/artifact-site)を利用できます。ローカルにデプロイするには、以下の 3 コマンドを実行します。Git、Make、Bash、Docker 24 以上、Compose プラグイン 2.24 以上が必要です。macOS では Docker Desktop を、Windows では Docker Desktop の WSL 連携を有効にした WSL2 を使って実行してください。Node、ドメイン、認証プロバイダーの設定は不要です。
 
 ```bash
 git clone https://github.com/lexmount/artifact-site.git && cd artifact-site
@@ -119,7 +119,7 @@ printf '<!doctype html><meta charset="utf-8"><title>Hello</title><h1>Hello, arti
 - **CLI**: `npm install -g @artifact-site/cli` — Node 24 以上が必要です。コマンド例は以下をご覧ください。
 - **MCP**: `https://your-server/mcp` — ChatGPT、Claude などの MCP クライアントから、サーバーの OAuth サインインで接続します。CLI のインストールは不要です。ローカル MCP サーバーしか起動できないクライアントは、代わりに CLI の `artifact-site mcp` を使えます。
 
-**CLI と MCP での公開は、デフォルトで公開共有リンクを作成します。** 共有しない場合は `--share none`（CLI）または `share: false`（MCP）を使ってください。
+**CLI と MCP はデフォルトで非公開の作品を作成し、独立した共有リンクを自動生成しません。** 共有を依頼された場合は `artifact-site visibility <slug> unlisted` または MCP `artifact_site_set_visibility` を使います。
 
 <p align="center"><img src="assets/agent.gif" alt="コーディングエージェントが artifact-site の CLI でビルドフォルダーを公開し、共有リンクを返す" width="820"></p>
 <p align="center"><sub><b>あるいはコーディングエージェントに任せる。</b>エージェントガイド（<code>/for-agents.md</code>）、CLI、MCP サーバーがあれば、「これを公開してリンクをください」の一言で済みます。更新、検索、読み取りも同じように頼めます。</sub></p>
@@ -142,7 +142,7 @@ artifact-site read YOUR_SITE_SLUG                    # サイトのスラッグ�
 <details>
 <summary>認証の詳細</summary>
 
-デプロイ先で **Agent guide**（エージェントガイド）を開き、プロンプト、CLI、MCP のいずれかの方法を選びます。`/for-agents#cli` と `/for-agents#mcp` に、サーバー固有のコマンド、認証手順、クライアント設定があります。リモート MCP はすべてのリクエストを認証します。ChatGPT、Claude など OAuth に対応したクライアントはサーバー自身の同意ページからサインインし、その他のクライアントは個人トークンを持たせます。CLI での公開、更新、共有、削除にはトークンが必要です。公開するとデフォルトで公開共有が作成されます。共有しない場合は `--share none`（CLI）または `share: false`（MCP）を使います。
+デプロイ先で **Agent guide**（エージェントガイド）を開き、プロンプト、CLI、MCP のいずれかの方法を選びます。`/for-agents#cli` と `/for-agents#mcp` に、サーバー固有のコマンド、認証手順、クライアント設定があります。リモート MCP はすべてのリクエストを認証します。ChatGPT、Claude など OAuth に対応したクライアントはサーバー自身の同意ページからサインインし、その他のクライアントは個人トークンを持たせます。 公開直後は非公開です。メインリンクのアクセス範囲を明示的に変更してください。独立共有は高度な機能です。
 
 OIDC を設定したチーム向けのデプロイでは、デバイスサインインの承認に対応しています。上記の匿名ローカル環境では不要です。エージェントはガイドとサーバーの公開ポリシーに従って認証方法を選びます。クラウド上のエージェントは、あなたのコンピューターの `127.0.0.1` に直接アクセスできません。
 
@@ -209,3 +209,9 @@ artifact-site が役に立ったら、⭐ でほかの人にも見つけても�
 明示的に別段の表明をしない限り、あなたが本プロジェクトへの取り込みを意図して提出した貢献は、追加の条項や条件なしに上記のデュアルライセンスで提供されるものとします。
 
 © 2025–2026 LexMount. サードパーティのコンポーネントは [NOTICE](../NOTICE) に記載しています。
+
+### ファイルパッケージ
+
+フォルダーおよび ZIP/RAR/7z/TAR/TAR.GZ/TGZ のアップロードはファイル一覧を表示し、HTML/HTM をクリックするとサンドボックス内で描画します。圧縮ファイルの既定上限は 50 MiB で、元のバイト列を保持します。ダウンロードにはソースのエクスポート権限が必要で、一般の閲覧者はダウンロードできません。フォルダーは ZIP としてダウンロードし、クライアントが列挙できる空ディレクトリも保持します。既存のサイトバージョンと従来の API モードは変わりません。
+
+[デプロイとアーカイブ処理の詳細](../SELFHOST.md#file-packages-and-the-archive-reader).

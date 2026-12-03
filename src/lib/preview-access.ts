@@ -1,3 +1,7 @@
+import { admittedMainPasscode, activeMainPasscode } from "@/lib/main-passcode";
+import { sharePeopleAdmit } from "@/lib/share-admission";
+import { mainSharingActive, mainSharingRole } from "@/lib/sharing-read";
+import { publicationPolicy } from "@/lib/publication-policy";
 import { receiptShare, sessionReceiptShare } from "@/lib/notifications/receipts";
 import { databaseRoleAllows, everyoneRole } from "@/lib/role-bindings";
 import { readerVersionAllowed } from "@/lib/version-access";
@@ -9,7 +13,6 @@ import {
   getShare,
   getUser,
   getVersion,
-  shareAdmits,
 } from "@/lib/db";
 import {
   accountSiteRole,
@@ -84,20 +87,11 @@ export async function authorizePreview(
         return null;
       if (!readerVersionAllowed(site, grant.versionId, share.versionId)) return null;
       if (share.policy === "login" && !grant.userId) return null;
-      if (share.policy === "people") {
-        const user = grant.userId ? await getUser(grant.userId) : null;
-        if (
-          !user ||
-          !(await shareAdmits(
-            share.id,
-            user.id,
-            user.emailVerified ? user.email : null,
-          ))
-        )
-          return null;
-      }
+      if (share.policy === "people" && (!grant.userId || !await sharePeopleAdmit(share.id, grant.userId))) return null;
+    } else if (grant.mainPasscodeId) {
+      if ((await activeMainPasscode(site))?.id !== grant.mainPasscodeId || !readerVersionAllowed(site, grant.versionId)) return null;
     } else if (
-      site.visibility === "private" ||
+      site.visibility === "private" || !(await mainSharingActive(site)) ||
       site.takenDownAt ||
       !readerVersionAllowed(site, grant.versionId)
     ) {
@@ -115,6 +109,7 @@ export async function authorizePreview(
       if (
         !(member && (readerVersionAllowed(site,grant.versionId) || await databaseRoleAllows(member,"site.history.read"))) &&
         !(await everyoneRole(site.id) && !site.takenDownAt && readerVersionAllowed(site,grant.versionId)) &&
+        !(readerVersionAllowed(site, grant.versionId) && await mainSharingRole(site, grant.userId)) &&
         !manager &&
         !(
           grant.operator &&
@@ -134,6 +129,7 @@ export async function authorizePreview(
     }
     return { versionId: grant.versionId, key };
   }
+  site = await publicationPolicy.readerSite(request, site);
   const session = await resolveSession(request);
   const share = await requestShareAccess(request, site, session);
   const versionId =
@@ -145,7 +141,7 @@ export async function authorizePreview(
   const independentlyReadable=(await readableVersionFilter(request,site,session))(versionId);
   const receipt=!independentlyReadable && !shareTokenFromRequest(request) ? await sessionReceiptShare(site,versionId,session):null;
   if(!independentlyReadable && !receipt)return null;
-  if (site.visibility !== "private" && !site.takenDownAt && versionId === site.currentVersionId && !share)
+  if (!version.packageMeta && site.visibility !== "private" && await mainSharingActive(site) && !site.takenDownAt && versionId === site.currentVersionId && !share && await publicationPolicy.allowsVersion(site,versionId))
     return { versionId, key: null };
   // Version filtering is side-effect free; this entry point owns the administrative read audit.
   const access = await readAccess(request, site, session);
@@ -162,7 +158,9 @@ export async function authorizePreview(
   // Attribute a key only to a share that actually admits this version. A direct
   // viewer grant can independently admit current/official alongside a pinned link.
   const previewShare = share && readerVersionAllowed(site,versionId,share.versionId) ? share : receipt;
+  const mainPasscode = authority.source === "main" ? await admittedMainPasscode(request, site) : null;
   const grant: PreviewGrant = {
+    ...(mainPasscode ? { mainPasscodeId: mainPasscode.id } : {}),
     versionId,
     ...(receipt ? {receiptShareId:receipt.id} : {}),
     shareId: previewShare?.id ?? null,

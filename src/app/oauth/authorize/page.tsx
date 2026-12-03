@@ -1,3 +1,4 @@
+import { appPath } from "@/lib/app-path";
 // /oauth/authorize — the consent page of this server's OAuth authorization server (lib/oauth).
 //
 // An MCP client (ChatGPT, Claude, …) sends the person here. The request is validated first — the
@@ -18,7 +19,7 @@ import { viewerRequestFromHeaders } from "@/lib/authz";
 import { getUser } from "@/lib/db";
 import { getT } from "@/lib/i18n-server";
 import { prepareAuthorization, type AuthorizationOutcome } from "@/lib/oauth";
-import { issuerFromHeaders, SCOPE_READ, SCOPE_WRITE } from "@/lib/oauth-shared";
+import { issuerFromHeaders, SCOPE_EMAIL, SCOPE_OPENID, SCOPE_READ, SCOPE_WRITE } from "@/lib/oauth-shared";
 import { checkRateLimit, RateLimitError } from "@/lib/ratelimit";
 import { resolveSession } from "@/lib/session";
 
@@ -99,6 +100,8 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   const scopeText: Record<string, string> = {
     [SCOPE_READ]: t("Read: find, open and export your artifacts"),
     [SCOPE_WRITE]: t("Change: publish new artifacts; update, share, roll back and delete existing ones"),
+    [SCOPE_OPENID]: t("Identity: identify your account to the connected application"),
+    [SCOPE_EMAIL]: t("Email: share your verified email address with the connected application"),
   };
 
   return (
@@ -119,7 +122,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
             {nativeApp && <b>{t("That address opens an application on your computer: continue only if you started this connection yourself.")}</b>}
             {!loopback && !nativeApp && <b>{t("Only allow connections you started yourself; never approve a request someone else sent you.")}</b>}
           </p>
-          <form method="post" action="/oauth/decision" className="consent-actions">
+          <form method="post" action={appPath("/oauth/decision")} className="consent-actions">
             <input type="hidden" name="request" value={outcome.requestId} />
             <button type="submit" name="decision" value="allow" className="primary">{t("Allow")}</button>
             <button type="submit" name="decision" value="deny" className="btn">{t("Deny")}</button>

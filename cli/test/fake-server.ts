@@ -241,6 +241,18 @@ export async function startFakeServer(): Promise<FakeServer> {
       return null;
     };
 
+    if (sub === "sharing" && ["GET", "PUT"].includes(method)) {
+      if (!mayEdit()) return send(res, 403, { error: "forbidden" });
+      if (method === "PUT") site.visibility = ((await (await toRequest(req, url)).json()) as { visibility: string }).visibility;
+      return send(res, 200, { visibility: site.visibility, url: `/s/${site.slug}` });
+    }
+    if (sub.startsWith("shares/") && method === "DELETE") {
+      if (!mayEdit()) return send(res, 403, { error: "forbidden" });
+      const shareIndex = state.shares.findIndex(share => share.slug === site.slug && share.token === sub.slice(7));
+      if (shareIndex < 0) return send(res, 404, { error: "share not found" });
+      state.shares.splice(shareIndex, 1);
+      return send(res, 200, { ok: true });
+    }
     if (sub === "official") {
       if (method === "GET") return send(res, 200, { officialVersionId: site.officialVersionId ?? null, officialRevision: site.officialRevision ?? 0 });
       if (!mayEdit()) return send(res, 403, { error: "forbidden" });
@@ -269,7 +281,16 @@ export async function startFakeServer(): Promise<FakeServer> {
       return send(res, 200, { slug: site.slug, url: `/s/${site.slug}`, title: site.title, kind: site.kind, versionId: current().id, file, chars: text.length, truncated: text.length > max, text: text.slice(0, max) });
     }
     if (sub === "versions" && method === "GET") return send(res, 200, { versions: site.versions.map((v) => ({ id: v.id, createdAt: v.createdAt, source: v.source, fileCount: Object.keys(v.files).length })), currentVersionId: current().id });
-    if (sub === "export" && method === "GET") { if (!mayEdit()) return send(res, 403, { error: "forbidden" }); return send(res, 200, zipSync(current().files), { "x-artifact-version": current().id }); }
+    if ((sub === "download" || sub === "export") && method === "GET") {
+      if (!mayEdit()) return send(res, 403, { error: "forbidden" });
+      const selected = url.searchParams.get("version") ?? url.searchParams.get("version_id");
+      const version = selected ? site.versions.find(v => v.id === selected) : current();
+      if (!version) return send(res, 404, { error: "version not found" });
+      return send(res, 200, zipSync(version.files), {
+        "x-artifact-version": version.id,
+        "content-disposition": `attachment; filename*=UTF-8''${site.slug}-${version.id}.zip`,
+      });
+    }
     if (sub === "edit" && method === "POST") {
       if (!mayEdit()) return send(res, 403, { error: "forbidden" });
       if (site.kind === "document") return send(res, 400, { error: "document sites are updated by re-uploading the file" });

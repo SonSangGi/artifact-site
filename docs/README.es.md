@@ -34,7 +34,7 @@ Hoy hay muchísimos agentes de IA entre los que elegir, pero sus resultados qued
 
 Puedes alojar artifact-site por tu cuenta o usar la versión en la nube alojada por Lexmount.
 
-> **[Usa la versión en la nube](https://artifact-site.app.lexmount.com/)** — alojada por Lexmount, sin necesidad de desplegarla por tu cuenta. Arrastra y suelta un archivo para publicarlo y obtener un enlace para compartir. Sube archivos sin iniciar sesión o **inicia sesión con Google o GitHub** para conservar tus sitios, organizarlos en carpetas y controlar quién puede abrir cada enlace.
+> **[Usa la versión en la nube](https://yours.lexmount.com/artifact-site)** — alojada por Lexmount, sin necesidad de desplegarla por tu cuenta. Arrastra y suelta un archivo para publicarlo y obtener un enlace para compartir. Sube archivos sin iniciar sesión o **inicia sesión con Google o GitHub** para conservar tus sitios, organizarlos en carpetas y controlar quién puede abrir cada enlace.
 >
 > Las subidas anónimas caducan a los pocos días.
 
@@ -88,7 +88,7 @@ Las páginas alojadas se ejecutan en un entorno aislado y no pueden usar la sesi
 
 ## Inicio rápido (despliegue local)
 
-También puedes usar la [versión en la nube](https://artifact-site.app.lexmount.com/) sin instalar nada. Para desplegarlo localmente, ejecuta los tres comandos siguientes. Necesitas Git, Make, Bash, Docker 24+ y el plugin de Compose 2.24+. En macOS, usa Docker Desktop; en Windows, ejecuta los comandos dentro de WSL2 con la integración WSL de Docker Desktop activada. No necesitas instalar Node ni configurar un dominio o proveedor de identidad.
+También puedes usar la [versión en la nube](https://yours.lexmount.com/artifact-site) sin instalar nada. Para desplegarlo localmente, ejecuta los tres comandos siguientes. Necesitas Git, Make, Bash, Docker 24+ y el plugin de Compose 2.24+. En macOS, usa Docker Desktop; en Windows, ejecuta los comandos dentro de WSL2 con la integración WSL de Docker Desktop activada. No necesitas instalar Node ni configurar un dominio o proveedor de identidad.
 
 ```bash
 git clone https://github.com/lexmount/artifact-site.git && cd artifact-site
@@ -119,7 +119,7 @@ Elige el punto de entrada adecuado para tu agente:
 - **CLI**: `npm install -g @artifact-site/cli` — requiere Node 24+; consulta los comandos de ejemplo a continuación.
 - **MCP**: `https://your-server/mcp` — conecta ChatGPT, Claude u otro cliente MCP mediante el inicio de sesión OAuth del servidor; no necesitas instalar la CLI. Un cliente que solo inicia servidores MCP locales puede usar `artifact-site mcp` de la CLI en su lugar.
 
-**La publicación mediante CLI o MCP crea un enlace público por defecto.** Usa `--share none` (CLI) o `share: false` (MCP) para publicar sin compartir.
+**CLI y MCP crean obras privadas por defecto, sin enlaces independientes.** Para compartir el enlace principal, usa `artifact-site visibility <slug> unlisted` o MCP `artifact_site_set_visibility`.
 
 <p align="center"><img src="assets/agent.gif" alt="Un agente de programación publica una carpeta de build con la CLI de artifact-site y devuelve el enlace para compartir" width="820"></p>
 <p align="center"><sub><b>O deja que lo haga tu agente de programación.</b> Con la guía para agentes (<code>/for-agents.md</code>), la CLI o el servidor MCP, «publica esto y dame un enlace» es una sola instrucción, y el sitio se puede actualizar, buscar y leer de la misma manera.</sub></p>
@@ -142,7 +142,7 @@ artifact-site read YOUR_SITE_SLUG                    # sustituye por el slug de 
 <details>
 <summary>Detalles de autenticación</summary>
 
-Abre **Agent guide** (la guía para agentes) en tu despliegue para elegir la vía del prompt, la CLI o MCP. `/for-agents#cli` y `/for-agents#mcp` ofrecen comandos específicos del servidor, pasos de autenticación y configuración de clientes. El MCP remoto autentica cada petición: ChatGPT, Claude y otros clientes compatibles con OAuth inician sesión en la página de consentimiento del propio servidor, y el resto de clientes lleva un token personal. Publicar, actualizar, compartir y eliminar con la CLI requieren un token; publicar crea por defecto un enlace público. Usa `--share none` (CLI) o `share: false` (MCP) para no compartir.
+Abre **Agent guide** (la guía para agentes) en tu despliegue para elegir la vía del prompt, la CLI o MCP. `/for-agents#cli` y `/for-agents#mcp` ofrecen comandos específicos del servidor, pasos de autenticación y configuración de clientes. El MCP remoto autentica cada petición: ChatGPT, Claude y otros clientes compatibles con OAuth inician sesión en la página de consentimiento del propio servidor, y el resto de clientes lleva un token personal.  La creación es privada por defecto; el acceso del enlace principal se modifica explícitamente. Los enlaces independientes son una función avanzada.
 
 Los despliegues de equipo con OIDC admiten la aprobación de inicio de sesión de dispositivo; la instalación local anónima anterior no la necesita. El agente sigue la guía y la política de publicación del servidor para elegir la autenticación. Un agente en la nube no puede llegar directamente a `127.0.0.1` en tu ordenador.
 
@@ -209,3 +209,9 @@ Con licencia, a tu elección,
 Salvo que indiques expresamente lo contrario, cualquier contribución que envíes intencionadamente para su inclusión en este proyecto quedará bajo esta doble licencia, sin términos ni condiciones adicionales.
 
 © 2025–2026 LexMount. Los componentes de terceros se enumeran en [NOTICE](../NOTICE).
+
+### Paquetes de archivos
+
+Las carpetas y los archivos ZIP/RAR/7z/TAR/TAR.GZ/TGZ muestran un directorio de archivos. Al pulsar un HTML/HTM, se renderiza en el entorno aislado. El límite predeterminado del archivo comprimido es de 50 MiB; se conservan los bytes originales para usuarios con permiso de exportación de fuentes. Los lectores normales no pueden descargar el paquete. Las carpetas se descargan como ZIP, incluidos los directorios vacíos si el cliente puede enumerarlos. Las versiones existentes y los modos API anteriores mantienen su comportamiento.
+
+[Detalles de despliegue y procesamiento de archivos](../SELFHOST.md#file-packages-and-the-archive-reader).

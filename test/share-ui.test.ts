@@ -15,6 +15,7 @@ import {
   viewerLabel, type PickedPerson, type ShareListItem, type ShareViewRow,
 } from "@/components/share-model";
 import { isLive } from "@/lib/share";
+import { accessAudiences } from "@/lib/sharing-policy";
 import { translatorFor } from "@/lib/i18n";
 // Assert directly against the **API's own parsers**: a wrong field name/value does not make the API
 // error out (POST treats the expiry as unset, PATCH as unchanged). This is the spot on this screen
@@ -154,12 +155,9 @@ describe("quick sharing is idempotent", () => {
     expect(reusableQuickShare([different], "public", NOW)).toBeNull();
   });
 
-  it("lists before minting, gives newly minted quick links an expiry, and treats copy failure separately", () => {
-    expect(panel).toContain('fetch(`/api/sites/${slug}/shares`, { cache: "no-store" })');
-    expect(panel).toContain("reusableQuickShare(readShares(listBody), policy, Date.now())");
-    expect(panel).toContain("expiresInDays: 30");
-    expect(panel.indexOf("recordShareLinkCreated();")).toBeLessThan(panel.indexOf("navigator.clipboard.writeText(url)"));
-    expect(panel).toContain("setQuickManualUrl(url)");
+  it("copies the main URL without creating an independent share", () => {
+    expect(panel).toContain("await navigator.clipboard.writeText(");
+    expect(panel).not.toContain('method: "POST"');
   });
 });
 
@@ -460,15 +458,15 @@ describe("read* does not assume the API's envelope shape", () => {
 // ── Structural constraints: no DOM in node, so anchor on the source ──────────
 
 describe("private is now a real option", () => {
-  it("the dropdown has private, and the label no longer says 'not yet enabled'", () => {
-    expect(panel).toContain('<option value="private">');
+  it("the expanded choices include private, and the label no longer says 'not yet enabled'", () => {
+    expect(accessAudiences(false, true)).toEqual(["private", "login", "passcode", "anyone"]);
     expect(VISIBILITY_LABEL.private).toContain("share link");
     expect(panel).not.toContain("not yet enabled");
     expect(VISIBILITY_LABEL.private).not.toContain("not yet enabled");
   });
 
   it("with private selected, 'anyone signed in can edit' is disabled — the server answers 400 for this combination", () => {
-    expect(panel).not.toContain('<option value="login"');
+    expect(panel).not.toContain('editPolicy');
   });
 });
 
@@ -494,8 +492,7 @@ describe("the two hard-constraint notices must actually render", () => {
 });
 
 describe("defaults and options for a new share link", () => {
-  it("opens the new-link editor first and keeps it before the existing-link list", () => {
-    expect(links).toContain("useState(true)");
+  it("keeps the expanded new-link editor before the existing-link list", () => {
     expect(links.indexOf('className="share-new is-active"')).toBeLessThan(links.indexOf('className="share-links"'));
     expect(links).toContain('onClick={openCreate}');
     expect(links).toContain('firstCreateField.current?.focus()');
@@ -505,13 +502,6 @@ describe("defaults and options for a new share link", () => {
     expect(warning.get("padding")).toBe(".75rem 0 0");
     expect(warning.get("border")).toBe("0");
     expect(warning.get("border-top")).toBeTruthy();
-  });
-
-  it("keeps all three sharing tabs on one line on mobile", () => {
-    const mobile = css.indexOf("@media (max-width: 600px)", css.indexOf('.drawer-tabs button[aria-selected="true"]'));
-    const tabs = declarations(".drawer-tabs", mobile);
-    expect(tabs.get("overflow-x")).toBe("auto");
-    expect(tabs.get("white-space")).toBe("nowrap");
   });
 
   it("the default is login — not public, and not the strictest policy either", () => {
@@ -551,9 +541,10 @@ describe("the 'Copy link' in the list must not be fake", () => {
 });
 
 describe("view-log entry point", () => {
-  it("is a peer share-panel tab and fetches when that tab mounts", () => {
+  it("opens from the viewer more menu and fetches only when opened", () => {
     expect(panel).toContain('tab === "views"');
-    expect(panel).toContain('{t("View history")}');
+    expect(read("src/components/site-viewer.tsx")).toContain('entry="views"');
+    expect(panel).not.toContain('onClick={() => navigate("views")}');
     expect(panel).toContain("<ShareViews");
     expect(links).not.toContain("<ShareViews");
     expect(views).toContain("/views");

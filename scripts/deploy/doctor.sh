@@ -50,12 +50,27 @@ load_env
 url="${ARTIFACT_PUBLIC_URL:-}"
 if [ -z "$url" ]; then
   wrn "ARTIFACT_PUBLIC_URL is not set. It is required behind a reverse proxy; otherwise the OIDC callback, CSRF checks and the addresses in /for-agents.md are guessed from the request Host."
-elif ! [[ "$url" =~ ^https?://[^/]+$ ]]; then
-  err "ARTIFACT_PUBLIC_URL=$url has the wrong format: expected http(s)://host[:port], with no path and no trailing slash."
+elif ! [[ "$url" =~ ^https?://[^/[:space:]?#@]+(/[a-zA-Z0-9_-]+)*$ ]]; then
+  err "ARTIFACT_PUBLIC_URL=$url has the wrong format: expected http(s)://host[:port], with an optional path and no trailing slash."
 elif [[ "$url" =~ ^https?://([^/:]+\.)?example\.(net|com|org)(:[0-9]+)?$ ]]; then
   err "ARTIFACT_PUBLIC_URL=$url is still the template placeholder. Set it to this site's real address; otherwise writes are rejected by the Origin check, the OIDC callback points at example.net, and agents get a bogus API address."
 else
   ok "public url $url"
+fi
+
+# Next embeds the mount at build time; changing only the runtime URL cannot move it.
+mount="${ARTIFACT_BASE_PATH:-}"
+if ! [[ "$mount" =~ ^(/[a-zA-Z0-9_-]+)*$ ]]; then err "ARTIFACT_BASE_PATH must be empty or a path such as /artifact-site, with no trailing slash."; fi
+mount_root="${mount#/}"; mount_root="${mount_root%%/*}"
+# Read the same list used by next.config.ts and the boot check; no host Node/jq dependency.
+while IFS= read -r reserved; do
+  if [ "$mount_root" = "$reserved" ]; then err "ARTIFACT_BASE_PATH starts with a reserved application route: /$reserved. Use a distinct prefix such as /artifact-site."; fi
+done < <(sed -n 's/^[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/config/reserved-base-paths.json")
+url_path="${url#*://}"; url_path="${url_path#${url_path%%/*}}"
+if [ "$url_path" != "$mount" ]; then err "ARTIFACT_PUBLIC_URL path must match ARTIFACT_BASE_PATH. Build a matching image before starting."; fi
+if [ -n "$mount" ]; then
+  [ -n "$url" ] || err "Subpath deployments require ARTIFACT_PUBLIC_URL."
+  wrn "Subpath mode: the image must be built for $mount. Preserve that prefix at the gateway and rewrite exact OAuth discovery routes; see SELFHOST.md."
 fi
 
 # ---- metadata ------------------------------------------------------------------------------
@@ -127,8 +142,13 @@ else
   if [ -n "$missing" ]; then err "File storage is set to S3, but these are missing:$missing"; else ok "files: S3 bucket ${ARTIFACT_S3_BUCKET} @ ${ARTIFACT_S3_ENDPOINT}"; fi
 fi
 
+if [[ "${ARTIFACT_PACKAGE_UPLOAD_CONCURRENCY:-4}" =~ ^[0-9]+$ ]] && (( ${ARTIFACT_PACKAGE_UPLOAD_CONCURRENCY:-4} < 1 || ${ARTIFACT_PACKAGE_UPLOAD_CONCURRENCY:-4} > 16 )); then
+  [ -z "${ARTIFACT_PACKAGE_UPLOAD_CONCURRENCY:-}" ] || err "ARTIFACT_PACKAGE_UPLOAD_CONCURRENCY must be between 1 and 16."
+fi
+if [ "${ARTIFACT_PACKAGE_JOB_TIMEOUT_MS:-}" = "0" ]; then err "ARTIFACT_PACKAGE_JOB_TIMEOUT_MS must be positive."; fi
+
 # ---- numbers -------------------------------------------------------------------------------
-for k in ARTIFACT_MAX_BYTES ARTIFACT_MAX_FILES ARTIFACT_MAX_FILE_BYTES ARTIFACT_INLINE_UPLOAD_MAX_BYTES \
+for k in ARTIFACT_PACKAGE_UPLOAD_CONCURRENCY ARTIFACT_PACKAGE_JOB_TIMEOUT_MS ARTIFACT_ARCHIVE_MAX_BYTES ARTIFACT_MAX_BYTES ARTIFACT_MAX_FILES ARTIFACT_MAX_FILE_BYTES ARTIFACT_INLINE_UPLOAD_MAX_BYTES \
          ARTIFACT_RATE_LIMIT_BURST ARTIFACT_RATE_LIMIT_PER_MIN ARTIFACT_RATE_LIMIT_MAX_KEYS \
          ARTIFACT_S3_CACHE_BYTES ARTIFACT_CONVERT_TIMEOUT_MS ARTIFACT_CONVERT_CONCURRENCY ARTIFACT_DELETED_RETENTION_DAYS ARTIFACT_QUOTA_SITES_PER_USER ARTIFACT_QUOTA_BYTES_PER_USER \
          ARTIFACT_QUOTA_SITES_PER_ANON ARTIFACT_QUOTA_BYTES_PER_ANON ARTIFACT_ANON_SITE_TTL_DAYS ARTIFACT_AUDIT_RETENTION_DAYS ARTIFACT_NOTIFICATION_RETENTION_DAYS ARTIFACT_VIEW_RETENTION_DAYS ARTIFACT_PORT POSTGRES_PORT; do
@@ -185,7 +205,7 @@ else info "document conversion: off (Office documents show as download cards; se
 if bundled_caddy; then
   if [ -z "${ARTIFACT_DOMAIN:-}" ]; then err "ARTIFACT_WITH_CADDY=on requires ARTIFACT_DOMAIN."; else
     ok "proxy: bundled Caddy, domain ${ARTIFACT_DOMAIN} (ports 80/443 must be free and reachable from the internet)"
-    if [ -n "$url" ] && [[ "$url" != "https://${ARTIFACT_DOMAIN}" ]]; then wrn "ARTIFACT_PUBLIC_URL and ARTIFACT_DOMAIN do not match ($url vs https://${ARTIFACT_DOMAIN})."; fi
+    if [ -n "$url" ] && [[ "$url" != "https://${ARTIFACT_DOMAIN}${mount}" ]]; then wrn "ARTIFACT_PUBLIC_URL and ARTIFACT_DOMAIN do not match ($url vs https://${ARTIFACT_DOMAIN})."; fi
   fi
 else
   info "proxy: not bundled (point your existing reverse proxy at ${ARTIFACT_BIND:-127.0.0.1}:${ARTIFACT_PORT:-4300})"
@@ -217,6 +237,10 @@ fi
 
 if [[ "${ARTIFACT_NOTIFICATION_RETENTION_DAYS:-90}" =~ ^[0-9]+$ ]] && { [ "${ARTIFACT_NOTIFICATION_RETENTION_DAYS:-90}" -lt 1 ] || [ "${ARTIFACT_NOTIFICATION_RETENTION_DAYS:-90}" -gt 3650 ]; }; then
   err "ARTIFACT_NOTIFICATION_RETENTION_DAYS must be between 1 and 3650."
+fi
+
+if [[ -n "${ARTIFACT_ARCHIVE_READER:-}" && "$ARTIFACT_ARCHIVE_READER" != /* ]]; then
+  err "ARTIFACT_ARCHIVE_READER must be an absolute path inside the application runtime."
 fi
 
 # ---- plan ----------------------------------------------------------------------------------

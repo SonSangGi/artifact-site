@@ -137,8 +137,17 @@ What it implements, and only that:
   (RFC 7009) takes them back.
 - **Scopes.** `artifacts:read` (find, open, export) and `artifacts:write` (publish, update,
   share, roll back, delete). The challenge asks for both; a client may ask for less, and a
-  read-only grant is refused every change with `403` and `insufficient_scope`. Unknown scopes
-  are ignored, and the token response says what was granted.
+  read-only grant is refused every change with `403` and `insufficient_scope`. Both identity-only
+  connection challenges and per-tool step-up challenges retain previously granted `openid` and
+  `email` scopes, so consenting to artifact access does not remove UserInfo claims. They never
+  add ungranted identity scopes. Unknown scopes are ignored, and the token response says what
+  was granted.
+- **Identity claims.** Clients may explicitly request `openid` and `email` in addition to
+  artifact scopes. Discovery advertises `/oauth/userinfo`; GET or POST with the OAuth bearer
+  returns `sub`, and a verified `email` plus `email_verified: true` only when the email scope
+  was granted and the account's address is verified. Cookies and personal tokens cannot access
+  UserInfo. Identity-only grants cannot access artifact APIs or MCP. Identity scopes are not
+  added to the default artifact grant, and this server does not issue ID tokens.
 - **Tokens.** Opaque and stored hashed, like sessions and personal tokens, so revocation is
   immediate. Access tokens live an hour; refresh tokens thirty days, rotated on every use, under
   a ninety-day ceiling fixed at consent. A refresh retires the previous access token as well, so
@@ -157,13 +166,26 @@ What it implements, and only that:
 Troubleshooting: `401` on every request right after a successful sign-in means the address
 clients use differs from `ARTIFACT_PUBLIC_URL` (scheme, host or port). "Could not discover
 OAuth" or a `404` on `/.well-known/…` means the reverse proxy does not pass paths beginning with
-a dot, or `/oauth/*`. A `403 insufficient_scope` means the connection was made read-only:
-disconnect it and connect again. The consent page needs a browser sign-in; a token session
-cannot approve.
+a dot, or `/oauth/*`. A `403 insufficient_scope` means the grant lacks artifact access or the
+scope needed by this tool. The host must start a new authorization-code flow using the scope
+from `WWW-Authenticate`, then retry after the person approves. Refresh can only retain or narrow
+an existing grant; it cannot add permissions. The consent page needs a browser sign-in; a token
+session cannot approve.
+
+**Client compatibility:** the acceptance suite covers full issued token responses (including
+refresh tokens) with `@modelcontextprotocol/client` 2.4.0. Its step-up flow bypasses refresh and
+asks for consent. The older `@modelcontextprotocol/sdk` 1.30.0 client instead refreshes the old
+grant and fails with `Server returned 403 after trying upscoping`; the server cannot distinguish
+that scope-less refresh request from a normal renewal. Upgrading the server does not upgrade
+an external host's OAuth client. Legacy host integrations must provide an explicit reconnect:
+retain the challenge's scope, clear their cached tokens, and start authorization with that scope
+(for SDK 1.x, `auth(provider, { serverUrl, scope })`), then finish the code exchange and reconnect
+on a fresh transport. The suite verifies this fallback separately; it does not claim automatic
+recovery in SDK 1.x or certify any particular ChatGPT/Claude deployment.
 
 ## Operations
 
-The server exposes **26 tools**. Descriptions state when to use each tool, its inputs and results,
+The server exposes **29 tools**. Descriptions state when to use each tool, its inputs and results,
 and permission or mutation boundaries. The connection also supplies server instructions for agents.
 
 | CLI | Remote tool |
@@ -179,7 +201,9 @@ and permission or mutation boundaries. The connection also supplies server instr
 | `update <slug> <path>` / `update <slug> --title <title>` | `artifact_site_update` |
 | `edit <slug> <path> --file <relpath> --expected-version <id>` | `artifact_site_edit` |
 | `fork <slug>` | `artifact_site_fork` |
-| `share <slug>` | `artifact_site_share` |
+| `visibility <slug> [private\|unlisted\|public]` | `artifact_site_get_visibility` / `artifact_site_set_visibility` |
+| `share <slug>` (advanced independent link) | `artifact_site_share` |
+| `revoke-share <slug> <share-id>` | `artifact_site_revoke_share` |
 | `export <slug> [--version-id <id>]` | `artifact_site_export` (manifest or file bytes) |
 | `rollback <slug> <version>` / `delete <slug>` | `artifact_site_rollback` / `artifact_site_delete` |
 | Publication recovery | `artifact_site_operation_status`, `artifact_site_upload_status` |
@@ -191,8 +215,9 @@ and permission or mutation boundaries. The connection also supplies server instr
 
 Inline publish accepts HTML or `files` containing `path`, `content`, and `encoding` (`utf8` or
 `base64`); a single document/ZIP is supported too. Alternatively supply a completed `upload_id`.
-Publish defaults to a public share for **both inline and staged uploads**; set `share: false`
-(CLI `--share none`) to skip it. Updating never creates a share automatically.
+Publishing creates a private artifact by default for **both inline and staged uploads**, without an independent link. Explicit operator defaults still apply; inspect the returned `visibility`. When the user requests ordinary sharing, use `artifact_site_set_visibility` with `unlisted` and return the same `/s/<slug>` URL. Unrelated users cannot discover unlisted work in Explore or search. Use `public` only for explicit public discovery. Updating preserves visibility.
+
+`artifact_site_share` is advanced: separate audience rules, expiry and an isolated discussion. The explicit publish `share` parameter and CLI `--share` are retained for compatibility but no longer default to a public share. Setting visibility to `private` does not revoke independent links; revoke each explicitly when asked to stop all sharing. New main discussions are readable by artifact readers, require login to post, and remain readable when new comments are paused. Historical discussion permissions and separate link/version scopes remain unchanged.
 
 Without search keywords, `find` ignores the search-only `limit` and returns the personal library,
 separating owned and collaborative artifacts. Keyword search includes discoverable public works;
@@ -228,7 +253,7 @@ requested through `get_site`; plain metadata access does not grant sharing permi
    and final true. File creation/assembly is automatic. Finish one file before starting another.
    Identical retries, including the final chunk, are safe until the upload is committed or cancelled.
    A finalized file is immutable in this upload; cancel and start over to change it.
-4. Call `artifact_site_publish` with `upload_id` and the desired share policy, or
+4. Call `artifact_site_publish` with `upload_id` (private by default), or
    `artifact_site_update` with `slug`, `upload_id` and `expected_version` from the earlier read.
    Unfinished files and mismatched publish/update targets are rejected.
 5. Use `artifact_site_upload_cancel` with `upload_id` if abandoning the draft.
@@ -257,7 +282,7 @@ and limits to `connection`, versions/shares to `get_site` includes, rename to ti
 and file download to `export`. Replace the old six-step upload protocol with the flow above.
 CLI `list`, `search` and `rename` remain callable compatibility commands, hidden from top-level help.
 
-Reload the client and confirm exactly 26 tools. In a new conversation, try these requests without
+Reload the client and confirm exactly 29 tools. In a new conversation, try these requests without
 mentioning MCP or a tool name: “What artifacts have I published?”, “Find last week's report”,
 “Read that report”, “Publish this page without sharing it”, and “Rename this artifact”.
 For Chinese hosts, also try “我有哪些作品”, “找一下之前的报告”, and “把这份报告发布成链接”.
@@ -299,13 +324,61 @@ bytes without assembling the entire file again.
 
 ### Administrator assignment of unowned sites
 
-In **Administration → Sites**, open an unowned site's action menu and choose **Assign owner**.
-Enter the verified email of an existing, active account and confirm. Email administrators use
-this console flow even when PUBLISH_API_TOKEN is unset. Personal agent tokens do not inherit
-email-administrator privileges. Existing owners are never overwritten by this action.
+The administration console has no global site browser. `GET /api/admin/sites` is retired
+and returns 410, including for operator tokens. Authorization resource search lists only
+sites the account owns or has a site-administrator grant assigned directly to that user;
+group grants and platform or tenant management roles do not expand that list. The Authorization console also accepts one exact
+site address or ID with a management reason, using the same permission gates and audit trail.
+Lookups using elevated management or operator authority record `site.management`; owner
+and explicit site-administrator lookups record `site.lookup`.
+Tenant details (`GET /api/tenants/<id>`) return workspace governance events only, without a
+`sites` collection or site audit events. Global admin logs and overview activity include
+non-site events and the signed-in administrator's own site actions.
+**Administration → System → Action log** shows up to 200 events and accepts an exact user
+or site ID, or a system target (`settings`, `purge-deleted`, `sweep-uploads`, `reconcile`,
+`expire-anonymous`, `backfill-text`, `prune-audit`). Existing user IDs and these system targets
+filter non-site events without a management reason. Unknown IDs, slugs, and site IDs without
+a valid reason return the same HTTP 404 response, so an invalid reason cannot reveal whether
+a site exists. Reading a known site's full records also records the read;
+`GET /api/admin/log?target=<site-id>` accepts the reason in `x-management-reason` and records
+a `site.audit.read` event before returning the records. Operator tokens see no site events
+in global audit views. The System viewer refreshes only the unfiltered log after maintenance;
+filtered history stays in place until explicitly reloaded, without replaying an earlier reason.
+
+Open **Administration → Site actions**, enter the known site address, slug or ID and a reason,
+and choose **Load known site**. This explicit lookup is audited and returns only that site's
+management metadata. Site comments/edit URLs, deep file paths such as `/s/<slug>/docs/page.html`,
+and `/v/<token>` links also identify a single site. Revoked or expired share links remain usable
+as historical report identifiers, with independent management authorization and a recorded reason;
+they never restore share access. App-relative paths work under a configured
+mount prefix; full URLs must match the configured origin and mount. `/c/<token>` links are
+collections, so provide an individual site address instead. There is no title search,
+autocomplete or deleted-site catalog. You can
+assign an unowned site, take it down, restore access, delete it, or undo a deletion before its
+files are purged. Keep the site's address or ID for recovery; a signed-in administrator can
+also recover the ID of their own deletion from recent administrative actions.
+
+To assign an unowned site, choose **Assign owner** and enter the verified email of an existing,
+active account, plus a required assignment reason recorded in the audit log. The stored reason
+is one line, with space reserved for ` Assigned owner: <user-id>` within its 500-character limit;
+longer reasons are rejected before ownership changes. Existing owners are never overwritten.
+Email administrators can use these forms even when PUBLISH_API_TOKEN is unset; personal agent
+tokens do not inherit these rights.
 
 For operator scripts, POST `/api/admin/sites/<slug>/owner` with
-`Authorization: Bearer <PUBLISH_API_TOKEN>` and JSON `{"email":"recipient@example.com"}`.
+`Authorization: Bearer <PUBLISH_API_TOKEN>` and JSON `{"email":"recipient@example.com","reason":"Verified recovery request"}`.
+All three mutation handlers (PATCH, DELETE, owner assignment) accept at most 4096 body bytes.
+Missing site targets return HTTP 404 with `Site not found`, including legacy slug routes;
+older slug take-down/delete requests returned HTTP 400 with `No such site`, and undelete
+returned HTTP 400 with `The site is not deleted`. Existing-site state errors remain HTTP 400.
+
+The console uses stable site IDs: POST `/api/admin/sites/by-id/<site-id>/owner` for assignment,
+and PATCH or DELETE `/api/admin/sites/by-id/<site-id>` for other actions. The legacy slug
+endpoints remain available; both forms return 404 for a missing site. Assignment always
+requires `reason`: scripts that previously sent only `email` must add it. All mutation reasons
+normalize line breaks and whitespace and reject NUL and overlong values before changing state.
+Take-down and deletion require a reason; restore and undelete continue to accept an omitted
+or blank reason.
 This admin endpoint accepts operator tokens without Origin; browser administrators must send
 a same-origin request. The separate owner-to-owner `/api/sites/<slug>/ownership` endpoint
 still requires a same-origin Origin header, including when called by an operator script.

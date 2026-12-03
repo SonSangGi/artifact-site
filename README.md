@@ -32,7 +32,7 @@ There are now so many AI agents to choose from, but their output is scattered ac
 
 You can self-host artifact-site or use the cloud version hosted by Lexmount.
 
-> **[Use the cloud version](https://artifact-site.app.lexmount.com/)** — hosted by Lexmount, with no deployment required. Drag and drop a file to publish it and get a shareable link. Upload without signing in, or **sign in with Google or GitHub** to keep your sites, organize them in folders and control who can open each link.
+> **[Use the cloud version](https://yours.lexmount.com/artifact-site)** — hosted by Lexmount, with no deployment required. Drag and drop a file to publish it and get a shareable link. Upload without signing in, or **sign in with Google or GitHub** to keep your sites, organize them in folders and control who can open each link.
 >
 > Anonymous uploads expire after a few days.
 
@@ -86,7 +86,7 @@ Hosted pages run in a sandbox and cannot use the platform's login session. Exter
 
 ## Quick start (local deployment)
 
-You can use the [cloud version](https://artifact-site.app.lexmount.com/) without installing anything. To deploy locally, run the three commands below. You need Git, Make, Bash, Docker 24+ and the Compose plugin 2.24+. On macOS, use Docker Desktop; on Windows, run the commands inside WSL2 with Docker Desktop’s WSL integration enabled. No Node installation, domain or identity provider is needed.
+You can use the [cloud version](https://yours.lexmount.com/artifact-site) without installing anything. To deploy locally, run the three commands below. You need Git, Make, Bash, Docker 24+ and the Compose plugin 2.24+. On macOS, use Docker Desktop; on Windows, run the commands inside WSL2 with Docker Desktop’s WSL integration enabled. No Node installation, domain or identity provider is needed.
 
 ```bash
 git clone https://github.com/lexmount/artifact-site.git && cd artifact-site
@@ -94,7 +94,7 @@ cp .env.example .env
 make build up
 ```
 
-Once started, open **http://127.0.0.1:4300** and drop in HTML, a static site folder or a PDF to view your work. New sites are private by default; create a link with the desired access in Sharing before sending it to someone else.
+Once started, open **http://127.0.0.1:4300** and drop in HTML, a static site folder or a PDF to view your work. New sites are private by default; change main-link access in Sharing before sending it to someone else.
 
 The first run downloads dependencies and builds the image, then starts the app and Postgres. Use these commands in a fresh clone. The service is local-only by default; `make down` stops it and retains data. To make it reachable by your team, follow [Deploy for your team](#deploy-for-your-team).
 
@@ -117,7 +117,7 @@ Choose the entry point that fits your agent:
 - **CLI**: `npm install -g @artifact-site/cli` — requires Node 24+; use the commands below.
 - **MCP**: `https://your-server/mcp` — connect ChatGPT, Claude or another MCP client through the server’s OAuth sign-in; no CLI installation required. A client that only starts local MCP servers can run the CLI’s `artifact-site mcp` instead.
 
-**CLI and MCP publishing create a public share by default.** Use `--share none` (CLI) or `share: false` (MCP) to publish without sharing.
+**CLI and MCP create private artifacts by default, without independent share links.** Use `artifact-site visibility <slug> unlisted` or MCP `artifact_site_set_visibility` when the user asks to share the main link.
 
 <p align="center"><img src="docs/assets/agent.gif" alt="A coding agent publishes a build folder with the artifact-site CLI and hands back the share link" width="820"></p>
 <p align="center"><sub><b>Or let your coding agent do it.</b> With the agent guide (<code>/for-agents.md</code>), the CLI or the MCP server, "publish this and give me a link" is one instruction — and the site can be updated, searched and read the same way.</sub></p>
@@ -140,7 +140,7 @@ artifact-site read YOUR_SITE_SLUG                    # replace with a site slug 
 <details>
 <summary>Authentication details</summary>
 
-Open **Agent guide** on your deployment to choose the prompt, CLI or MCP path. `/for-agents#cli` and `/for-agents#mcp` provide server-specific commands, authentication steps and client configuration. Remote MCP authenticates every request: ChatGPT, Claude and other OAuth-capable clients sign in through the server's own consent page, other clients carry a personal token. CLI publishing, updating, sharing and deleting require a token; publishing creates a public share by default. Use `--share none` (CLI) or `share: false` (MCP) to skip sharing.
+Open **Agent guide** on your deployment to choose the prompt, CLI or MCP path. `/for-agents#cli` and `/for-agents#mcp` provide server-specific commands, authentication steps and client configuration. Remote MCP authenticates every request: ChatGPT, Claude and other OAuth-capable clients sign in through the server's own consent page, other clients carry a personal token.  Publishing is private by default; open main-link access explicitly with the visibility operation. Advanced independent links are opt-in.
 
 Team deployments with OIDC support device sign-in approval; the anonymous local setup above does not require it. The agent follows the guide and the server's publishing policy to choose authentication. A cloud agent cannot directly reach `127.0.0.1` on your computer.
 
@@ -213,3 +213,12 @@ Licensed under either of
 at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you shall be dual-licensed as above, without any additional terms or conditions.
 
 © 2025–2026 LexMount. Third-party components are listed in [NOTICE](NOTICE).
+
+### File packages
+
+Folder and ZIP/RAR/7z/TAR/TAR.GZ/TGZ uploads now open a file directory; click an HTML/HTM file to render it
+in the sandbox. Archive uploads default to a 50 MiB compressed limit and retain the original
+bytes for downloads by users with source-export permission. Ordinary readers cannot download
+the package. Folder downloads are ZIPs and preserve empty directories when the upload client
+can enumerate them. Existing website versions and legacy API modes keep their original behavior.
+See [deployment and archive runtime details](SELFHOST.md#file-packages-and-the-archive-reader).

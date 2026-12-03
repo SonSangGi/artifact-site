@@ -1,3 +1,4 @@
+import { appBasePath } from "@/lib/app-path";
 // Document sites — a single uploaded pdf/office file becomes a normal folder-shaped version:
 //
 //   index.html            generated wrapper (viewer or download card, decided AT BUILD TIME)
@@ -146,7 +147,11 @@ ${body}
 }
 
 /** The PDF.js viewer wrapper: renders `fileRelpath` (the pdf) with a download link to the original. */
-function viewerPage(meta: DocumentMeta, fileRelpath: string, downloadQuery = ""): string {
+function viewerPage(meta: DocumentMeta, fileRelpath: string, downloadQuery = "", thumbnail = false): string {
+  if (thumbnail) {
+    return pageShell(meta.originalName, "<style>.bar{display:none}</style>",
+      `<div class="bar" hidden></div><div id="stage"><div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;gap:14px;padding:16px;text-align:center"><div style="font-size:56px" aria-hidden="true">📄</div><div style="font-size:20px;font-weight:600;line-height:1.5;word-break:break-all;max-width:90%">${escapeHtml(meta.originalName)}</div></div></div>`);
+  }
   const config = jsonForScriptTag({
     file: encodeRelpath(fileRelpath),
     original: encodeRelpath(meta.originalRelpath) + downloadQuery,
@@ -271,7 +276,7 @@ window.cancelAnimationFrame = (id) => { if (id) nativeCancelRaf(id); };
 const boot = async () => {
   // Vendored on the PLATFORM origin with ACAO — the sandbox puts this page in an opaque origin,
   // so the module import and every fetch below are cross-origin and need that header.
-  const lib = await import("/vendor/pdfjs/pdf.min.mjs");
+  const lib = await import("${appBasePath()}/vendor/pdfjs/pdf.min.mjs");
   // Worker strategy, probed rather than assumed, because the sandboxed iframe breaks each naive
   // path differently: a platform-URL Worker is cross-origin (throws); a MODULE worker from a
   // blob: URL dies asynchronously in sandboxed iframes (no exception — the handshake just hangs);
@@ -292,14 +297,14 @@ const boot = async () => {
   });
   let workerBlobUrl = null;
   if (blobWorkersViable) {
-    const workerResponse = await fetch("/vendor/pdfjs/pdf.worker.min.mjs");
+    const workerResponse = await fetch("${appBasePath()}/vendor/pdfjs/pdf.worker.min.mjs");
     if (!workerResponse.ok) throw new Error("worker fetch " + workerResponse.status);
     const workerBlob = new Blob([await workerResponse.text()], { type: "text/javascript" });
     workerBlobUrl = URL.createObjectURL(workerBlob);
     lib.GlobalWorkerOptions.workerPort = new Worker(workerBlobUrl, { type: "module" });
     beacon("worker", "dedicated");
   } else {
-    lib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs";
+    lib.GlobalWorkerOptions.workerSrc = "${appBasePath()}/vendor/pdfjs/pdf.worker.min.mjs";
     beacon("worker", "fake");
   }
   // PDF.js resolves a relative url against window.location, NOT against <base> — and the preview
@@ -309,13 +314,13 @@ const boot = async () => {
   // always reported this number; nothing used to listen to it.
   const task = lib.getDocument({
     url: new URL(cfg.file, document.baseURI).href,
-    cMapUrl: "/vendor/pdfjs/cmaps/",
+    cMapUrl: "${appBasePath()}/vendor/pdfjs/cmaps/",
     cMapPacked: true,
-    standardFontDataUrl: "/vendor/pdfjs/standard_fonts/",
+    standardFontDataUrl: "${appBasePath()}/vendor/pdfjs/standard_fonts/",
     // Without these two, rendering an ICC-tagged PDF (LibreOffice output — i.e. every converted
     // office doc) stalls forever: v6 loads color-management/image-codec wasm on demand.
-    wasmUrl: "/vendor/pdfjs/wasm/",
-    iccUrl: "/vendor/pdfjs/iccs/",
+    wasmUrl: "${appBasePath()}/vendor/pdfjs/wasm/",
+    iccUrl: "${appBasePath()}/vendor/pdfjs/iccs/",
   });
   task.onProgress = (p) => {
     if (!p || !p.total) return;
@@ -620,7 +625,7 @@ function encode(text: string): Uint8Array {
  * serving a document site's entry; anything unrecognizable (the download card has no island, a
  * corrupt island fails parsing) falls back to the stored bytes untouched.
  */
-export function refreshDocumentWrapper(html: string): string | null {
+export function refreshDocumentWrapper(html: string, thumbnail = false): string | null {
   // Attribute-order-insensitive on purpose: a future template that swaps type/id would otherwise
   // make every refresh silently fall back to the frozen wrapper — the exact failure this exists
   // to prevent. A round-trip unit test pins template ↔ matcher coherence.
@@ -642,7 +647,7 @@ export function refreshDocumentWrapper(html: string): string | null {
     originalName: name,
     originalRelpath: decodePath(original),
   };
-  return viewerPage(meta, decodePath(file));
+  return viewerPage(meta, decodePath(file), "", thumbnail);
 }
 
 /**
@@ -692,6 +697,6 @@ export function buildDocumentFiles(
 }
 
 /** Navigation to a PDF bundled with HTML uses the same sandbox-compatible reader. */
-export function bundledPdfViewer(relpath: string): string {
-  return viewerPage({ format: "pdf", originalName: relpath.split("/").pop()!, originalRelpath: relpath }, relpath, "?__artifact_download=1");
+export function bundledPdfViewer(relpath: string, thumbnail = false): string {
+  return viewerPage({ format: "pdf", originalName: relpath.split("/").pop()!, originalRelpath: relpath }, relpath, "?__artifact_download=1", thumbnail);
 }

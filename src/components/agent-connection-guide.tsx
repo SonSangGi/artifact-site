@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/use-auth";
 import { mcpTools as tools } from "@/lib/mcp-tools";
 import CommandBlock from "@/components/command-block";
 import { useT } from "@/components/locale-provider";
+import { agentPrompt } from "@/lib/agent-prompt";
 import { guideCommands } from "@/lib/agent-connection-guide";
 
 const modes = ["agent", "cli", "mcp"] as const;
@@ -68,7 +69,7 @@ export default function AgentConnectionGuide({ base, oidcEnabled, dcrEnabled = t
       {modes.map((id, index) => <button type="button" key={id} id={`tab-${id}`} ref={(el) => { tabs.current[index] = el; }} role="tab" aria-selected={mode === id} aria-controls={id} tabIndex={mode === id ? 0 : -1} onKeyDown={(e) => navigate(e, index)} onClick={() => choose(id)}>{labels[index]}{index === 0 && <small>{t("Recommended")}</small>}</button>)}
     </div>
     <section id="agent" role="tabpanel" aria-labelledby="tab-agent" hidden={mode !== "agent"} tabIndex={0}>
-      <CommandBlock size="large" command={t("Publish this project's output (a web page or a PDF/Office document) to artifact-site. Publishing guide: {url}", { url: `${base}/for-agents.md` })} />
+      <CommandBlock size="large" command={agentPrompt(base, t)} />
       <p className="hint">{t("Works with Claude Code, Cursor, Codex and other assistants that can read a URL.")}</p>
       <ol className="steps">{[
         { icon: ClipboardCopy, title: t("Copy the line"), text: t("Send it to the agent you are working in.") },
@@ -81,7 +82,7 @@ export default function AgentConnectionGuide({ base, oidcEnabled, dcrEnabled = t
       <p className="connection-server">{t("Current server")} <code>{base}</code></p>
       <Step number={1} title={t("Install the CLI")}><p>{t("The CLI provides all operations from your terminal. MCP connects remotely without installing it.")}</p>{install}</Step>
       <Step number={2} title={t("Authenticate")}>{authContent}</Step>
-      <Step number={3} title={t("Publish and verify")}>{command(auth === "login" ? `${c.verify}\n${c.publish}` : c.publish)}<p>{t("Replace dist/ with your build output. A successful publish returns the site address. This example creates no share link; omitting --share defaults to a public share.")}</p></Step>
+      <Step number={3} title={t("Publish and verify")}>{command(auth === "login" ? `${c.verify}\n${c.publish}` : c.publish)}<p>{t("Replace dist/ with your build output. Publishing creates a private artifact. Use visibility unlisted only when you want to share the main link.")}</p></Step>
       <details><summary>{t("Update, search and read commands")}</summary>{command(c.more)}<p>{t("Replace YOUR_SITE_SLUG with the identifier in the site's address. Update writes a new version; search and read respect your access permissions.")}</p></details>
     </section>
     <section id="mcp" role="tabpanel" aria-labelledby="tab-mcp" hidden={mode !== "mcp"} tabIndex={0}>

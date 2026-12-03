@@ -1,3 +1,8 @@
+import { backgroundPasscode, type PasscodeAdmission } from "@/lib/background-session";
+import { backgroundShare } from "@/lib/background-session";
+import { sharePeopleAdmit } from "@/lib/share-admission";
+import { mainSharingActive } from "@/lib/sharing-read";
+import { publicationPolicy } from "@/lib/publication-policy";
 import type { Authority } from "@/lib/authz";
 import { sessionReceiptShare } from "@/lib/notifications/receipts";
 import { databaseRoleAllows, everyoneRole } from "@/lib/role-bindings";
@@ -78,11 +83,14 @@ export async function resolveShareAccess(
   token: string,
   opts: { passcodeAttempt?: string | null; session?: Session | null } = {},
 ): Promise<ShareAccess> {
-  const share = await getShareByTokenHash(hashToken(token));
+  const share = await getShareByTokenHash(backgroundShare(request) ?? hashToken(token));
   if (!share || !isLive(share)) return { ok: false, reason: "notFound" };
   const site = await getSite(share.siteId);
   if (!site || site.deletedAt || site.takenDownAt || !(await tenantActive(site.tenantId))) return { ok: false, reason: "notFound" };
 
+  const external = await publicationPolicy.externalSite(site);
+  const target = share.versionId || external.currentVersionId;
+  if (!target || !(await publicationPolicy.allowsVersion(site, target))) return { ok: false, reason: "notFound" };
   return sharePolicyAccess(request, share, opts);
 }
 
@@ -108,11 +116,7 @@ export async function sharePolicyAccess(
       // `people`: the account may be named directly, or by an e-mail address that had not signed in
       // when the owner added it. Only a VERIFIED address may satisfy the latter — an unverified one
       // is attacker-controllable, so someone could claim their way onto any list.
-      const grants = await rbacQuery(
-        "SELECT g.share_id FROM share_grants g JOIN users u ON u.id=$2 WHERE g.share_id=$1 AND (g.user_id=$2 OR (u.email_verified=TRUE AND u.email IS NOT NULL AND u.email<>'' AND g.email IS NOT NULL AND LOWER(g.email)=LOWER(u.email))) LIMIT 1",
-        [share.id, session.userId],
-      );
-      return grants.length
+      return await sharePeopleAdmit(share.id, session.userId)
         ? { ok: true, share }
         : { ok: false, reason: "notInvited", share };
     }
@@ -160,6 +164,8 @@ export function buildPasscodeCookie(request: Request, share: ShareRow): string {
 
 /** Exported for tests: the cookie's whole invalidation story lives in how it is computed. */
 export function hasPasscodeCookie(request: Request, share: ShareRow): boolean {
+  const admission = backgroundPasscode(request);
+  if (admission && share.passcodeHash && admission.shareId === share.id && admission.expiresAt > Date.now() && safeEqual(admission.binding, sha256hex(share.passcodeHash))) return true;
   const header = request.headers.get("cookie");
   if (!header || !share.passcodeHash) return false;
   const name = passcodeCookieName(share.id);
@@ -201,9 +207,9 @@ export async function readAccess(request: Request, site: Site, session?: Session
     return "admin";
   }
   if (["account", "operator", "anonymous-cookie", "anonymous-token"].includes(authority.source)) return "capability";
-  if (authority.source === "everyone" && !site.takenDownAt) return "public";
+  if (["everyone", "main"].includes(authority.source) && !site.takenDownAt) return "public";
   if (site.takenDownAt) return adminRead(request,resolved,site,audit);
-  if (site.visibility !== "private") return "public";
+  if (site.visibility !== "private" && await mainSharingActive(site)) return "public";
   if (authority.source === "share") return "share";
   return adminRead(request,resolved,site,audit);
 }
@@ -226,14 +232,15 @@ export function shareTokenFromRequest(request: Request): string | null {
 }
 export async function requestShareAccess(request: Request, site: Site, session?: Session | null): Promise<ShareRow | null> {
   const token = shareTokenFromRequest(request);
-  if (!token) return null;
-  const access = await resolveShareAccess(request,token,{session});
+  if (!token && !backgroundShare(request)) return null;
+  const access = await resolveShareAccess(request,token ?? "",{session});
   return access.ok && access.share.siteId === site.id ? access.share : null;
 }
 /** A share grants exactly its fixed snapshot or the current version, never all history. */
 export async function canReadVersion(request: Request, site: Site, versionId: string, session?: Session | null): Promise<boolean> {
   const version = await getVersion(versionId);
   if (site.deletedAt || !version || version.siteId !== site.id || !(await tenantActive(site.tenantId))) return false;
+  if (!(await publicationPolicy.allowsRequestVersion(request, site, versionId))) return false;
   if ((await readableVersionFilter(request, site, session))(versionId)) return true;
   if (shareTokenFromRequest(request)) return false;
   const resolved = session === undefined ? await resolveSession(request) : session;
@@ -357,4 +364,14 @@ function viewErrorDiagnostic(error: unknown) {
   const reason = typeof value.message === "string" && /timeout exceeded when trying to connect|connection timeout|timeout acquiring a client/i.test(value.message)
     ? "connection_timeout" : undefined;
   return { errorName, code, reason };
+}
+
+/** Keep only validated, expiring admission; never persist the cookie or passcode. */
+export async function capturePasscodeAdmission(request: Request, token: string | null): Promise<PasscodeAdmission | undefined> {
+  if (!token) return;
+  const share = await getShareByTokenHash(hashToken(token));
+  if (!share || !isLive(share) || share.policy !== "passcode" || !hasPasscodeCookie(request, share)) return;
+  const name = passcodeCookieName(share.id);
+  const cookie = request.headers.get("cookie")!.split(";").map(p => p.trim()).find(p => p.startsWith(`${name}=`))!;
+  return { shareId: share.id, binding: sha256hex(share.passcodeHash!), expiresAt: Number(cookie.slice(name.length + 1).split(".")[0]) };
 }

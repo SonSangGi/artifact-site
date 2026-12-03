@@ -1,4 +1,5 @@
 "use client";
+import { appPath } from "@/lib/app-path";
 import ArtifactCover from "@/components/artifact-cover";
 import ProgressivePreview from "@/components/progressive-preview";
 
@@ -8,6 +9,7 @@ import ProgressivePreview from "@/components/progressive-preview";
 import Link from "next/link";
 import SiteLink from "@/components/site-link";
 import MoreMenu from "@/components/more-menu";
+import { ArrowUpRight, Link2, Trash2 } from "lucide-react";
 import { kindLabel } from "@/components/artifact-card";
 import { VisibilityCell } from "@/components/my-sites";
 import type { RecentShelf } from "@/components/recent-sites";
@@ -24,7 +26,7 @@ export default function RecentList({ shelf }: { shelf: RecentShelf }) {
   const { toast, flash } = useSiteActions(NO_TOKENS);
 
   async function copyRecentLink(href: string) {
-    const url = new URL(href, window.location.origin).href;
+    const url = new URL(appPath(href), window.location.origin).href;
     try { await navigator.clipboard.writeText(url); flash(t("Link copied")); }
     catch { flash(url); }
   }
@@ -41,8 +43,8 @@ export default function RecentList({ shelf }: { shelf: RecentShelf }) {
   return (
     <>
       <p className="drawer-note">{t("Only in this browser. Up to 50 sites.")}</p>
-      <div className="site-list">
-        <div className="list-header"><span>{t("Site")}</span><span>{t("Who can open")}</span><span>{t("Versions")}</span><span>{t("Viewed")}</span><span /></div>
+      <div className="site-list recent-sites-list">
+        <div className="list-header"><span>{t("Site")}</span><span>{t("Author")}</span><span>{t("Who can open")}</span><span>{t("Versions")}</span><span>{t("Viewed")}</span><span /></div>
         {shelf.items.map(({ summary: s, visitedAt, href, preview }) => (
           <div className="site-row" key={s.slug}>
             <div className="site-name">
@@ -54,14 +56,15 @@ export default function RecentList({ shelf }: { shelf: RecentShelf }) {
                 <small>{kindLabel(s.kind, t)}{s.takenDownAt ? ` · ${t("Taken down")}` : ""}</small>
               </div>
             </div>
+            <span className="row-author" data-label={t("Author")} title={s.authorName ?? undefined}>{s.authorName === null ? t("Anonymous author") : s.authorName || t("Unknown author")}</span>
             <span className="row-visibility"><VisibilityCell site={s} t={t} /></span>
-            <span>{s.versionCount} {s.officialVersionId && <Link className="official-pill" href={`/s/${s.slug}?version=${encodeURIComponent(s.officialVersionId)}`}>{t("Official v{n}", { n: s.officialVersionNumber ?? "" })}</Link>}</span>
-            <span className="row-date">{relTime(visitedAt, t, locale)}</span>
+            <span className="row-versions">{s.versionCount} {s.officialVersionId && <Link className="official-pill" href={`/s/${s.slug}?version=${encodeURIComponent(s.officialVersionId)}`}>{t("Official v{n}", { n: s.officialVersionNumber ?? "" })}</Link>}</span>
+            <span className="row-date" data-label={t("Viewed")}>{relTime(visitedAt, t, locale)}</span>
             <span className="row-menu-wrap">
               <MoreMenu label={t("Actions for {title}", { title: s.title })} iconOnly buttonClassName="row-more" buttonContent="⋯">
-                <SiteLink slug={s.slug} role="menuitem" className="menu-item" href={href}>{t("Open")}</SiteLink>
-                <button type="button" role="menuitem" className="menu-item" onClick={() => void copyRecentLink(href)}>{t("Copy link")}</button>
-                <button type="button" role="menuitem" className="menu-item" onClick={() => shelf.remove(s.slug)}>{t("Remove from history")}</button>
+                <SiteLink slug={s.slug} role="menuitem" className="menu-item" href={href}><ArrowUpRight size={14} aria-hidden="true" />{t("Open")}</SiteLink>
+                <button type="button" role="menuitem" className="menu-item" onClick={() => void copyRecentLink(href)}><Link2 size={14} aria-hidden="true" />{t("Copy link")}</button>
+                <button type="button" role="menuitem" className="menu-item" onClick={() => shelf.remove(s.slug)}><Trash2 size={14} aria-hidden="true" />{t("Remove from history")}</button>
               </MoreMenu>
             </span>
           </div>

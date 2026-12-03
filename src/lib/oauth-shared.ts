@@ -9,9 +9,9 @@
 // presents on /mcp. The simplest correct home for that server is next to the resource it protects:
 // same accounts, same database, same immediate revocation as sessions and publish tokens.
 import { createHash } from "node:crypto";
-import { config } from "@/lib/config";
+import { requestBase, baseFromHeaders } from "@/lib/public-base";
 import { safeEqual } from "@/lib/crypto";
-import { forwardedProto, type HeaderBag } from "@/lib/http";
+import { type HeaderBag } from "@/lib/http";
 import { readOnlyMcpTools } from "@/lib/mcp-tools";
 import { OAUTH_ACCESS_TOKEN_PREFIX } from "@/lib/publish-token";
 import { policy } from "@/lib/settings";
@@ -37,8 +37,11 @@ export const ROTATION_GRACE_MS = 30 * 1000;
 
 export const SCOPE_READ = "artifacts:read";
 export const SCOPE_WRITE = "artifacts:write";
+export const SCOPE_OPENID = "openid";
+export const SCOPE_EMAIL = "email";
 /** Everything a personal token can do, split at the one line that matters: reading versus changing. */
 export const SCOPES: readonly string[] = [SCOPE_READ, SCOPE_WRITE];
+const SUPPORTED_SCOPES: readonly string[] = [...SCOPES, SCOPE_OPENID, SCOPE_EMAIL];
 
 /** An OAuth-shaped failure: `code` is the RFC 6749 error code the client keys on, the message is
  *  the `error_description`. The status is what the endpoint answers with (401 for invalid_client). */
@@ -59,14 +62,20 @@ export function parseScopeList(scope: string): string[] {
 
 /**
  * Requested → granted. Only the scopes this server defines are granted; anything else a client
- * asks for (`openid`, `email`, a scope of some other product) is ignored rather than refused —
+ * asks for (a scope of some other product) is ignored rather than refused —
  * OAuth lets the server narrow the request, and the client learns what it actually got from the
- * `scope` in the token response. A request that names none of ours gets the full default set: an
+ * `scope` in the token response. A request that names none of ours gets the artifact default set: an
  * MCP client has no domain knowledge to pick from, and the consent page shows exactly what is granted.
  */
 export function grantedScopes(requested: string | null | undefined): string[] {
-  const known = parseScopeList(requested ?? "").filter((s) => SCOPES.includes(s));
+  const known = parseScopeList(requested ?? "").filter((s) => SUPPORTED_SCOPES.includes(s));
   return known.length > 0 ? [...new Set(known)] : [...SCOPES];
+}
+
+/** A new artifact consent must retain identity claims already approved by this person.
+ *  Identity scopes stay opt-in; discovery and default grants remain artifact-only. */
+export function artifactConsentScope(held: readonly string[]): string {
+  return [...SCOPES, ...[SCOPE_OPENID, SCOPE_EMAIL].filter((scope) => held.includes(scope))].join(" ");
 }
 
 /** The scope a tool call needs, or null for names this server does not gate (the MCP server itself
@@ -95,40 +104,9 @@ export function verifyPkce(verifier: string, challenge: string): boolean {
 
 // --- issuer and resource ---------------------------------------------------------------------
 
-// A hostname, optionally with a port — nothing else (the header is attacker-supplied on an exposed app port).
-const HOST_RE = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
-
-/**
- * The one rule behind both issuer helpers: ARTIFACT_PUBLIC_URL when set (always, behind a proxy);
- * otherwise the Host the request carried, with the scheme the proxy recorded. The two helpers MUST
- * agree — the consent page stores the resource a token is bound to, and every route compares
- * against it — so neither may add a fallback the other lacks.
- */
-function issuerFromParts(host: string | null | undefined, proto: string): string | null {
-  if (config.publicUrl) return config.publicUrl;
-  if (!host || !HOST_RE.test(host)) return null;
-  return `${proto === "https" ? "https" : "http"}://${host}`;
-}
-
-/**
- * The authorization server's identity, and the origin every token is bound to, for a route
- * handler. Without ARTIFACT_PUBLIC_URL the address this request arrived on, so a local checkout
- * can be exercised without configuration. Next itself sets `x-forwarded-proto` on every request
- * it serves, so the scheme here matches what the consent page sees (issuerFromHeaders).
- */
-export function issuerFor(request: Request): string {
-  const url = new URL(request.url);
-  return issuerFromParts(request.headers.get("host"), forwardedProto(request.headers) || url.protocol.slice(0, -1)) ?? url.origin;
-}
-
-/**
- * The same answer for a server component, which has headers but no Request. Null only when
- * ARTIFACT_PUBLIC_URL is unset AND the request carries no usable Host — the page then says so
- * instead of guessing a scheme that /mcp would not agree with.
- */
-export function issuerFromHeaders(bag: HeaderBag): string | null {
-  return issuerFromParts(bag.get("host"), forwardedProto(bag) || "http");
-}
+/** The canonical address owns discovery, authorization and its token audience. */
+export function issuerFor(request: Request): string { return requestBase(request); }
+export function issuerFromHeaders(bag: HeaderBag): string | null { return baseFromHeaders(bag); }
 
 /** The canonical resource identifier of the MCP server (RFC 8707 / RFC 9728): the endpoint itself. */
 export function canonicalResource(issuer: string): string {
@@ -184,6 +162,7 @@ export function authorizationServerMetadata(issuer: string, variant: "oauth" | "
     authorization_endpoint: `${issuer}/oauth/authorize`,
     token_endpoint: `${issuer}/oauth/token`,
     revocation_endpoint: `${issuer}/oauth/revoke`,
+    userinfo_endpoint: `${issuer}/oauth/userinfo`,
     ...(policy.oauth.dcrEnabled ? { registration_endpoint: `${issuer}/oauth/register` } : {}),
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
@@ -191,7 +170,7 @@ export function authorizationServerMetadata(issuer: string, variant: "oauth" | "
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: methods,
     revocation_endpoint_auth_methods_supported: methods,
-    scopes_supported: [...SCOPES],
+    scopes_supported: [...SUPPORTED_SCOPES],
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
     service_documentation: `${issuer}/for-agents`,

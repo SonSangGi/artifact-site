@@ -1,3 +1,5 @@
+import { backgroundSession } from "@/lib/background-session";
+import { requestBase } from "@/lib/public-base";
 // Browser sessions. Stateful on purpose: "remove a collaborator" has to take effect immediately,
 // and a self-contained JWT cannot be un-issued. The row lives in Postgres, so any replica can
 // validate — and revoke — a cookie the moment a grant is withdrawn.
@@ -6,15 +8,15 @@
 // Server-only: this module reaches the database / object store / secrets, and must never be
 // bundled into a client component. The import is a build-time tripwire (see next.js docs).
 import "server-only";
+import { autoLoginOptedOut } from "@/lib/oidc-auto-login";
 import { SESSION_COOKIE_NAMES } from "@/lib/session-cookie";
 import { randomBytes } from "node:crypto";
-import { config } from "@/lib/config";
 import { safeEqual, sha256hex } from "@/lib/crypto";
-import { createSession, getPublishToken, getSession, revokeSession, touchPublishToken, touchSession } from "@/lib/db";
+import { createSession, getPublishToken, getSession, revokeBrowserSessions, touchPublishToken, touchSession } from "@/lib/db";
 import { isSecureRequest, readCookie } from "@/lib/http";
 import { InsufficientScopeError, isAdmin } from "@/lib/auth";
 import { resolveOauthAccessToken } from "@/lib/oauth";
-import { issuerFor, parseScopeList, SCOPE_WRITE } from "@/lib/oauth-shared";
+import { issuerFor, parseScopeList, SCOPE_READ, SCOPE_WRITE } from "@/lib/oauth-shared";
 import { hashTokenSecret, oauthAccessTokenFromRequest, publishTokenFromRequest } from "@/lib/publish-token";
 import type { Session } from "@/lib/types";
 
@@ -41,9 +43,17 @@ const hashSecret = sha256hex;
  * the prefix's entire point — but it can set `ah_session` with Domain=.example.com, and a fallback
  * would happily accept it.
  */
+function sessionCookieName(request: Request, automatic = false): string {
+  if (automatic) return isSecureRequest(request) ? SESSION_COOKIE_NAMES.secureAutomatic : SESSION_COOKIE_NAMES.developmentAutomatic;
+  return isSecureRequest(request) ? SESSION_COOKIE_NAMES.secure : SESSION_COOKIE_NAMES.development;
+}
 function readSessionSecret(request: Request): string | null {
-  if (isSecureRequest(request)) return readCookie(request, SESSION_COOKIE_NAMES.secure);
-  return readCookie(request, SESSION_COOKIE_NAMES.development);
+  // Silent responses never write the explicit cookie. This priority survives even responses
+  // delivered out of order, after a newer login/logout has completed in a different tab.
+  const explicit = readCookie(request, sessionCookieName(request));
+  if (explicit) return explicit;
+  if (autoLoginOptedOut(request)) return null;
+  return readCookie(request, sessionCookieName(request, true));
 }
 
 export interface MintedSession {
@@ -55,7 +65,7 @@ export interface MintedSession {
 export async function mintSession(
   request: Request,
   userId: string,
-  opts: { oidcSid?: string | null; ip?: string | null; userAgent?: string | null } = {},
+  opts: { automatic?: boolean; oidcSid?: string | null; ip?: string | null; userAgent?: string | null } = {},
 ): Promise<MintedSession> {
   const secret = randomBytes(32).toString("base64url");
   const id = hashSecret(secret);
@@ -73,19 +83,19 @@ export async function mintSession(
     expiresAt, absoluteExpiresAt: now + SESSION_ABSOLUTE_MS, lastSeenAt: now, revokedAt: null,
     ip: opts.ip ?? null, userAgent: opts.userAgent ?? null,
   };
-  return { session, cookie: buildCookie(request, secret, SESSION_TTL_MS / 1000) };
+  return { session, cookie: buildCookie(request, secret, SESSION_TTL_MS / 1000, opts.automatic) };
 }
 
-function buildCookie(request: Request, value: string, maxAgeSec: number): string {
+function buildCookie(request: Request, value: string, maxAgeSec: number, automatic = false): string {
   const secure = isSecureRequest(request);
-  const name = secure ? SESSION_COOKIE_NAMES.secure : SESSION_COOKIE_NAMES.development;
+  const name = sessionCookieName(request, automatic);
   const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${maxAgeSec}`];
   if (secure) parts.push("Secure");
   return parts.join("; ");
 }
 
-export function clearSessionCookie(request: Request): string {
-  return buildCookie(request, "", 0);
+export function clearSessionCookie(request: Request, automatic = false): string {
+  return buildCookie(request, "", 0, automatic);
 }
 
 /**
@@ -93,6 +103,14 @@ export function clearSessionCookie(request: Request): string {
  * most once per TOUCH_INTERVAL_MS so an active user stays logged in without a write per request.
  */
 export async function resolveSession(request: Request): Promise<Session | null> {
+  const background = backgroundSession(request);
+  if (background) {
+    const { assertSessionCurrent } = await import("@/lib/authorized-commit");
+    const { rbacQuery } = await import("@/lib/db");
+    // The publication commit rechecks under its lock; reuse that connection when nested.
+    await assertSessionCurrent(rbacQuery, background.session);
+    return background.session;
+  }
   // An OAuth access token (lib/oauth) folds into a session the same way a publish token does, with
   // two differences: it expires, and it carries what the person granted (`scopes`). A grant that
   // lacks the write scope may only READ, and the HTTP method is the cleanest line to draw that
@@ -103,7 +121,9 @@ export async function resolveSession(request: Request): Promise<Session | null> 
     const token = await resolveOauthAccessToken(oauthBearer, issuerFor(request));
     if (!token) return null; // a bad explicit credential must not fall back to cookies
     const scopes = parseScopeList(token.scope);
-    if (!scopes.includes(SCOPE_WRITE) && !READ_METHODS.has(request.method)) throw new InsufficientScopeError(SCOPE_WRITE);
+    // Identity-only grants belong to UserInfo, never to artifact APIs or MCP.
+    if (!scopes.includes(SCOPE_READ) && !scopes.includes(SCOPE_WRITE)) throw new InsufficientScopeError(SCOPE_READ, scopes);
+    if (!scopes.includes(SCOPE_WRITE) && !READ_METHODS.has(request.method)) throw new InsufficientScopeError(SCOPE_WRITE, scopes);
     return {
       id: `oat:${token.id}`, userId: token.userId, oidcSid: null,
       createdAt: token.createdAt, expiresAt: token.expiresAt, absoluteExpiresAt: token.absoluteExpiresAt,
@@ -147,8 +167,12 @@ export async function resolveSession(request: Request): Promise<Session | null> 
 }
 
 export async function endSession(request: Request): Promise<void> {
-  const secret = readSessionSecret(request);
-  if (secret) await revokeSession(hashSecret(secret));
+  const ids: string[] = [];
+  for (const automatic of [false, true]) {
+    const secret = readCookie(request, sessionCookieName(request, automatic));
+    if (secret) ids.push(hashSecret(secret));
+  }
+  await revokeBrowserSessions(ids);
 }
 
 /**
@@ -171,6 +195,5 @@ export function csrfSafe(request: Request): boolean {
 export function isSameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (!origin || origin === "null") return false;
-  const expected = config.publicUrl || new URL(request.url).origin;
-  return safeEqual(origin, expected);
+  try { return safeEqual(origin, new URL(requestBase(request)).origin); } catch { return false; }
 }

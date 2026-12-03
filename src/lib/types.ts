@@ -369,6 +369,7 @@ export interface AuditEntry {
 
 /** An immutable snapshot. Files live at <dataDir>/sites/<siteId>/<versionId>/<relpath…>. */
 export interface Version {
+  packageMeta?: import("@/lib/package-contract").PackageMeta;
   id: string;
   siteId: string;
   /** Entry HTML relative to the version root (default "index.html"). */
@@ -384,6 +385,10 @@ export type VersionInfo = Version & { current: boolean; official?: boolean; numb
 
 /** Site + its current version + how many versions it has — the shape the list UI wants. */
 export interface SiteSummary {
+  /** Browser history snapshot: null is anonymous; absent means not recorded. */
+  authorName?: string | null;
+  /** Effective access channels, provided only by the owner directory. */
+  sharingStatus?: { shared: boolean; audience: import("@/lib/sharing-policy").SharingPolicy["audience"]; members: boolean; links: boolean };
   /** All recorded direct and share opens, available only to the owner. */
   totalViews?: number;
   officialVersionId?: string | null;
@@ -480,15 +485,6 @@ export interface AdminUserRow extends User {
   siteCount: number;
   byteTotal: number;
 }
-
-export interface AdminSiteRow extends Site {
-  ownerEmail: string | null;
-  ownerName: string | null;
-  versionCount: number;
-  byteTotal: number;
-}
-
-export type AdminSiteState = "live" | "taken_down" | "deleted";
 
 /** One write to the settings table: a JSON value, or null to remove the row. */
 export interface SettingWrite { key: string; value: string | null }

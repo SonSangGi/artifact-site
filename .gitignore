@@ -26,3 +26,10 @@ tsconfig.tsbuildinfo
 # local tooling state — never commit
 .agent-deploy-kit/
 .claude/
+
+
+/dist-archive/
+
+# Generated skill release assets and npm package copy.
+dist-skill/
+cli/skill/

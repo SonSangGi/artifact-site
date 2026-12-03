@@ -3,10 +3,24 @@ import type { Messages } from "@/lib/i18n";
 /** Pages under src/app (home, not-found, /activate, /me, /for-agents, /publish-from-page, /s/[slug],
  *  /s/[slug]/edit, /v/[token]). Keys are the English source strings exactly as written in code. */
 export const pages: Messages = {
+  // Agent-first homepage and shared entry prompt.
+  "Manage your agent’s work,": "管理 Agent 的作品，",
+  "build a bridge to collaboration.": "让它成为协作的桥梁。",
+  "Share pages, reports and documents with one link.": "网页、报告和文档，一个链接就能分享。",
+  "Discuss together, then let an agent keep improving it.": "和小伙伴一起讨论，让 Agent 接着完善。",
+  "Copy prompt for agent": "复制提示词给 Agent",
+  "Or": "或",
+  "upload an artifact": "上传作品",
+  "Copy, then paste into the agent you already use.": "复制后，粘贴给你正在使用的 Agent",
+  "Could not copy automatically. Select the prompt below and copy it manually.": "未能自动复制，请选中下方提示词并手动复制。",
+  "Ask your agent to host something, or upload an artifact above.": "让 Agent 帮你托管产物，或从上方上传作品。",
+
   // /oauth/authorize — the consent page (titles and messages come from lib/oauth)
   "Connect an application": "连接应用",
   "your account": "你的账号",
   "Read: find, open and export your artifacts": "读取：查找、打开和导出你的作品",
+  "Identity: identify your account to the connected application": "身份：向已连接的应用提供你的账号标识",
+  "Email: share your verified email address with the connected application": "邮箱：向已连接的应用提供你已验证的邮箱地址",
   "Change: publish new artifacts; update, share, roll back and delete existing ones": "修改：发布新作品，更新、分享、回滚和删除已有作品",
   "Allow {app} to use your artifacts?": "允许 {app} 使用你的作品？",
   "{app} ({host}) wants to work with the artifacts of {name} on this server. It gets exactly what is listed below, until you disconnect it from My sites.": "{app}（{host}）请求以 {name} 的身份使用本服务上的作品。它获得的权限仅限下方所列，直到你在「我的站点」里断开。",
@@ -40,14 +54,26 @@ export const pages: Messages = {
 
   // Home
   "link": "链接",
-  "HTML, folders, PDFs and Office documents all become shareable links.": "HTML、文件夹、PDF 或 Office 文档，都能变成可分享的链接。",
-  "Publish this project's output (a web page or a PDF/Office document) to artifact-site. Publishing guide: {url}":
-    "请把当前项目的产物（网页或 PDF/Office 文档）发布到 artifact-site，发布手册：{url}",
 
   // Not found
-  "Site not found — artifact-site": "站点未找到 — artifact-site",
-  "Site not found": "站点未找到",
-  "The site this link points to does not exist or has been deleted.": "这个链接指向的站点不存在，或者已经被删除。",
+  "Site not found — artifact-site": "站点不存在 — artifact-site",
+  "Site not found": "站点不存在",
+  "The site this link points to does not exist or has been deleted. Check that the link is correct.": "该链接指向的站点不存在或已被删除，请检查链接是否正确。",
+  "Back to site": "返回站点",
+  "Retry access": "重新尝试",
+  "You do not have permission to edit this site. Contact the site owner or the person who sent you the link to request edit access.": "你没有编辑此站点的权限。请联系站点所有者或向你发送链接的人申请编辑权限。",
+  "Access denied": "暂无访问权限",
+  "Access denied — artifact-site": "暂无访问权限 — artifact-site",
+  "You are not signed in. Sign in, then try opening this link again.": "你尚未登录。请先登录，再尝试打开此链接。",
+  "Your current account does not have access to this site. Contact the site owner or the person who sent you the link, then retry once access is granted.": "当前账号没有访问此站点的权限。请联系站点所有者或向你发送链接的人，获得授权后重试。",
+  "You do not have access to this site. Contact the site owner or the person who sent you the link, then retry once access is granted.": "你没有访问此站点的权限。请联系站点所有者或向你发送链接的人，获得授权后重试。",
+  "Current account: {account}": "当前账号：{account}",
+  "Sign in and retry": "登录后重试",
+  "Version not found": "版本不存在",
+  "Version not found — artifact-site": "版本不存在 — artifact-site",
+  "The version this link points to does not exist or has been deleted. Try opening the current version of the site.": "该链接指向的版本不存在或已被删除，请尝试打开站点的当前版本。",
+  "Open current version": "打开当前版本",
+  "Site taken down": "站点已下架",
 
   // /activate
   "Device authorization": "设备授权",
@@ -71,7 +97,6 @@ export const pages: Messages = {
 
   // /me
   "Account views": "个人中心视图",
-  "Created by me": "我创建的",
   "I can edit": "我可以编辑的",
   "Publish tokens": "发布令牌",
 

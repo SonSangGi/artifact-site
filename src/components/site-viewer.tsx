@@ -1,8 +1,12 @@
 "use client";
+import SiteDownload from "@/components/site-download";
+import { appPath } from "@/lib/app-path";
 import { siteFetch as fetch } from "@/lib/share-context";
 import { useSitePermissions } from "@/lib/site-permissions";
 
 
+import ImmersivePreview from "@/components/immersive-preview";
+import PackageNavigation from "@/components/package-navigation";
 import PreviewNavigation from "@/components/preview-navigation";
 import CommentWorkspace from "@/components/comments/anchored-workspace";
 
@@ -14,6 +18,8 @@ import CommentWorkspace from "@/components/comments/anchored-workspace";
 import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { ViewerBackLink } from "@/components/viewer-navigation";
+import { AUDIENCE_LABELS } from "@/lib/sharing-policy";
 import VisibilityChip from "@/components/visibility-chip";
 import Link from "next/link";
 import ViewerBrand from "@/components/viewer-brand";
@@ -25,7 +31,6 @@ import VersionUpload from "@/components/version-upload";
 import Coachmark from "@/components/coachmark";
 import { useLearnHint } from "@/lib/use-learn-hint";
 import VersionHistory, { drawerHost } from "@/components/version-history";
-import AdminActivity from "@/components/admin-activity";
 import SharePanel from "@/components/share-panel";
 import type { SitePermissions } from "@/lib/authz";
 import AuthButton from "@/components/auth-button";
@@ -41,7 +46,7 @@ import { formatDate } from "@/lib/i18n";
 // The bridge owns navigation after mount. Parent chrome updates must not overwrite its file URL.
 function SnapshotFrame({ src, ...props }: ComponentProps<"iframe">) {
   const [initialSrc] = useState(src);
-  return <iframe {...props} src={initialSrc} />;
+  return <iframe {...props} src={appPath(initialSrc)} />;
 }
 
 type Device = "desktop" | "tablet" | "mobile";
@@ -93,7 +98,9 @@ export function drawerHoldEffect(before: number, after: number): "reveal" | "hid
 }
 
 export default function SiteViewer(props: {
-  siteId: string; versionId: string; filePath: string;
+  collectionToken?: string;
+  mainAudience?: import("@/lib/sharing-policy").SharingPolicy["audience"];
+  siteId: string; versionId: string; filePath: string; packageMode?: boolean;
   viewedVersionId?: string; latestVersionId?: string; pinnedVersionId?: string; officialVersionId?: string | null;
   visibility: Visibility;
   permissions: SitePermissions;
@@ -186,7 +193,7 @@ export default function SiteViewer(props: {
 
   // Document sites have no edit semantics (the wrapper page is generated, the original is binary), so the entry point is not drawn at all; the server refuses too (editSite).
   const canDownload = Boolean(permissions.canReadSource);
-  const mayEdit = kind !== "document" && permissions.canEditContent;
+  const mayEdit = kind !== "document" && !props.packageMode && permissions.canEditContent;
 
   const titleInput = useRef<HTMLInputElement | null>(null);
   // Seed the toast from the ?published flag; the effect below auto-clears whatever is shown.
@@ -194,7 +201,7 @@ export default function SiteViewer(props: {
   const [toast, setToast] = useState<string | null>(
     published
       ? (props.visibility === "private"
-          ? t("Published · This site is private. Create a share link under Sharing settings to invite more people")
+          ? t("Created · Private. Change access in Sharing when you are ready.")
           : t("Published · Copy the link under Sharing settings"))
       : null,
   );
@@ -271,11 +278,11 @@ export default function SiteViewer(props: {
     if (effect === "reveal") revealBar();
     else if (effect === "hide" && modeAutoHides(barMode) && !barPinned) scheduleHide();
   }, [revealBar, scheduleHide, barMode, barPinned]);
+  const onDownloadOpen = useCallback((open: boolean) => setDrawerOpen("download", open), [setDrawerOpen]);
   const onHistoryOpen = useCallback((open: boolean) => setDrawerOpen("history", open), [setDrawerOpen]);
   const onSharingOpen = useCallback((open: boolean) => setDrawerOpen("sharing", open), [setDrawerOpen]);
   const onMenuOpen = useCallback((open: boolean) => setDrawerOpen("menu", open), [setDrawerOpen]);
   const onVersionsOpen = useCallback((open: boolean) => setDrawerOpen("versions", open), [setDrawerOpen]);
-  const onActivityOpen = useCallback((open: boolean) => setDrawerOpen("activity", open), [setDrawerOpen]);
 
   // The intro hint runs once on mount. Toggling the pin later must not restart the timer: in manual
   // mode, unpinning means "stay where I left you", not "hide again in 2.6 seconds".
@@ -402,9 +409,10 @@ export default function SiteViewer(props: {
           <div className="fs-notice info" role="status">
             <b>{t("Published without an account.")}</b>{" "}
             {t("This site will be removed on {date}. Sign in from the browser that created it to keep it.", { date: formatDate(props.expiresAt, locale) })}{" "}
-            {props.canSignIn && <a href={loginHref()}>{t("Sign in to keep it")}</a>}
+            {props.canSignIn && <a href={appPath(loginHref())}>{t("Sign in to keep it")}</a>}
           </div>
         )}
+        {props.packageMode && <PackageNavigation key={`${props.versionId}:${frameKey}`} directoryUrl={`/api/preview/${slug}/?v=${encodeURIComponent(viewedVersion)}`} />}
         <div className="fs-stage">
           <SnapshotFrame
             key={`${props.versionId}:${frameKey}`}
@@ -412,14 +420,14 @@ export default function SiteViewer(props: {
             className="fs-frame"
             src={`/api/preview/${slug}/?v=${encodeURIComponent(viewedVersion)}&r=${frameKey}`}
             title={title}
-            sandbox="allow-forms allow-modals allow-scripts allow-popups allow-downloads"
+            sandbox={props.packageMode ? "allow-forms allow-modals allow-scripts allow-popups" : "allow-forms allow-modals allow-scripts allow-popups allow-downloads"}
             allow="fullscreen"
           />
         </div>
       </div>
 
       <PreviewNavigation frameRef={frameRef} />
-      <CommentWorkspace onPreviewVersionChange={setCommentVersion} previewGeneration={frameKey} frameRef={frameRef} key={`${props.versionId}:main`} slug={slug} scope={{ siteId: props.siteId, versionId: props.versionId, entry: { kind: "main" } }} filePath={props.filePath} canDownload={canDownload} editToken={editToken} />
+      <CommentWorkspace packagePaths={props.packageMode} onPreviewVersionChange={setCommentVersion} previewGeneration={frameKey} frameRef={frameRef} key={`${props.versionId}:main`} slug={slug} scope={{ siteId: props.siteId, versionId: props.versionId, entry: { kind: "main" } }} filePath={props.filePath} canDownload={canDownload} editToken={editToken} />
 
       {/* Top floating layer: when collapsed, only a thin hotzone + a persistent handle remain; when expanded, it is the full action bar as before. */}
       <div
@@ -466,9 +474,8 @@ export default function SiteViewer(props: {
           {/* The frosted glass is its own layer: backdrop-filter also creates a containing block for position:fixed
               descendants; keeping it on this purely decorative layer keeps the ancestor chain of the drawers/login gate clean. */}
           <div className="fs-bar-glass" aria-hidden="true" />
-          <Link className="brand" href="/" aria-label={t("Back to sites")}>
-            <ViewerBrand />
-          </Link>
+          <ViewerBackLink label={t("Back to previous page")}><ViewerBrand /></ViewerBackLink>
+          {props.collectionToken && <a className="collection-return" href={appPath(`/c/${props.collectionToken}`)}>{t("Back to collection")}</a>}
           <div className="header-mid">
             <div className="header-title-edit">
               {!permissions.canRename ? (
@@ -492,7 +499,7 @@ export default function SiteViewer(props: {
             </div>
             <div className="viewer-meta">
               <span className="kind-chip">{kind === "single" ? t("Single file") : kind === "document" ? t("Document") : t("Folder")}</span>
-              <VisibilityChip visibility={props.visibility} contextualHint={props.visibility === "private" && permissions.canManageSharing} />
+              {props.mainAudience === "tenant" || props.mainAudience === "login" || props.mainAudience === "passcode" ? <span className="kind-chip">{t(AUDIENCE_LABELS[props.mainAudience])}</span> : <VisibilityChip visibility={props.visibility} />}
               <span className="dot" aria-hidden="true" />
             </div>
             <OfficialVersion slug={slug} versionId={viewedVersion} onStatus={officialStatus} onOpenChange={onVersionsOpen} />
@@ -509,6 +516,7 @@ export default function SiteViewer(props: {
                 );
               })}
             </div>
+            <ImmersivePreview slug={slug} versionId={viewedVersion} />
             <button type="button" className="btn icon-only header-pin" aria-pressed={barPinned}
               aria-label={barPinned ? t("Unpin action bar") : t("Pin action bar")}
               aria-describedby={pinTip && barOpen ? pinTipId : undefined}
@@ -517,12 +525,6 @@ export default function SiteViewer(props: {
               onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) showPinTip(event.currentTarget); }}
               onBlur={() => setPinTip(null)}
               onClick={togglePinned}><Pin size={14} aria-hidden="true" /></button>
-            {/* The bar carries the two things an owner does most — edit and share — as the design draws them:
-                an outline button and a black one, then everything else behind "···". */}
-            {mayEdit && <Link className="btn" href={`/s/${slug}/edit${(commentVersion || props.pinnedVersionId) ? `?version=${encodeURIComponent(commentVersion || props.pinnedVersionId!)}` : ""}`}><Pencil size={14} aria-hidden="true" /> {t(officialVersion === viewedVersion ? "Create a new version" : "Edit")}</Link>}
-            {!mayEdit && permissions.needsLogin && kind !== "document" && (
-              <LockedAction label={t("Edit")} icon={<Pencil size={14} />} hint={t("Sign in required")} onOpen={() => openGate("edit")} />
-            )}
             {permissions.canManageSharing && <SharePanel key={slug} slug={slug} visibility={props.visibility} onOpenChange={onSharingOpen} />}
             {!permissions.canManageSharing && permissions.needsLogin && (
               <LockedAction label={t("Sharing settings")} icon={<Share2 size={14} />} hint={t("Sign in required")} onOpen={() => openGate("share")} />
@@ -530,28 +532,31 @@ export default function SiteViewer(props: {
             {/* Secondary actions fold into one "···" menu so the bar keeps its width for the title: the device
                 preview, the bare artifact, history, forking, the reveal-mode switch. */}
             <MoreMenu label={t("More")} iconOnly onOpenChange={onMenuOpen}>
+            {mayEdit && <Link role="menuitem" className="menu-item" href={`/s/${slug}/edit${(commentVersion || props.pinnedVersionId) ? `?version=${encodeURIComponent(commentVersion || props.pinnedVersionId!)}` : ""}`}><Pencil size={14} aria-hidden="true" /> {t(officialVersion === viewedVersion ? "Create a new version" : "Edit")}</Link>}
+            {!mayEdit && permissions.needsLogin && kind !== "document" && (
+              <LockedAction variant="menu-item" label={t("Edit")} icon={<Pencil size={14} />} hint={t("Sign in required")} onOpen={() => openGate("edit")} />
+            )}
+
+              {permissions.canManageSharing && <SharePanel key={`views-${slug}`} slug={slug} visibility={props.visibility} entry="views" onOpenChange={onSharingOpen}/>}
               {permissions.canEditContent && <button role="menuitem" className="menu-item" onClick={openUpload}><FileUp size={14} /> {t("Upload new version")}</button>}
               {/* Named, not a bare external-link arrow: in almost every product that arrow reads as "share", and
                   on a private site the address it opens is exactly the one others cannot use. */}
               <a
                 role="menuitem"
                 className="menu-item"
-                href={`/api/preview/${slug}/${(commentVersion || props.pinnedVersionId) ? `?v=${encodeURIComponent(commentVersion || props.pinnedVersionId!)}` : ""}`}
+                href={appPath(`/s/${slug}?presentation=1${(commentVersion || props.pinnedVersionId) ? `&version=${encodeURIComponent(commentVersion || props.pinnedVersionId!)}` : ""}`)}
                 target="_blank"
                 rel="noreferrer"
-                title={props.visibility === "private"
-                  ? t("Open the artifact itself in a new window (without this action bar). This is not a share link — use Sharing settings to show it to others.")
-                  : t("Open the artifact itself in a new window, without this action bar.")}
+                title={t("Open presentation mode. Access stays unchanged.")}
               >
                 <ExternalLink size={14} aria-hidden="true" /> {t("Open in new window")}
               </a>
+              {canDownload && <SiteDownload label={props.packageMode ? t("Download package") : undefined} slug={slug} versionId={commentVersion || props.pinnedVersionId || props.versionId} editToken={editToken} onOpenChange={onDownloadOpen} />}
               {/* Reading history needs no identity — the versions API is open, and only rollback is gated. */}
               <VersionHistory initialPermissions={permissions} onUpload={permissions.canEditContent ? openUpload : undefined} variant="menu-item" canDownload={canDownload} slug={slug} editToken={editToken} onBeforeRollback={() => window.dispatchEvent(new Event("artifact:before-comment-scope-change", { cancelable: true }))} onRolledBack={onRolledBack} onOpenChange={onHistoryOpen} />
               <button type="button" role="menuitem" className="menu-item" onClick={fork} disabled={forking || !permissions.canReadSource} title={t("Copy into a separate new site")}>
                 {forking ? <Loader2 size={14} className="spin" /> : <Copy size={14} aria-hidden="true" />} {t(commentVersion && commentVersion !== latestVersion ? "Save latest version as new site" : "Save as new site")}
               </button>
-              {/* The owner's view of the administration log: what staff did to this site, and when. */}
-              {permissions.canManageSharing && <AdminActivity slug={slug} onOpenChange={onActivityOpen} />}
               <span className="menu-sep" role="separator" />
               {/* Reveal-mode switch. Each state writes "what it is now, what clicking will change it to" into its title:
                   the "mouse + click" icon = manual (opens only when the handle is clicked), the "mouse" icon = automatic

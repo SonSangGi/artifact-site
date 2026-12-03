@@ -2,7 +2,7 @@
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArtifactSiteClient } from "../src/client.js";
 import { run, type Io } from "../src/cli.js";
 import { hostKey } from "../src/config.js";
@@ -30,6 +30,31 @@ afterAll(() => server.close());
 beforeEach(() => { out = []; err = []; });
 
 describe("artifact-site CLI", () => {
+  it("installs, checks and updates bundled skills without a server or account", async () => {
+    const destination = path.join(dir, "complete-skill");
+    for (const [action, status] of [["check", "missing"], ["install", "installed"], ["check", "current"], ["update", "current"]]) {
+      expect(await cli("--json", "skill", action, "--bundled", "--dir", destination)).toBe(0);
+      expect(lastJson().status).toBe(status);
+    }
+    expect(await readFile(path.join(destination, "references/auth.md"), "utf8")).toContain("device");
+  });
+
+  it("installs, checks and updates for the detected client without target arguments", async () => {
+    const config = path.join(dir, "detected-codex");
+    vi.stubEnv("CODEX_THREAD_ID", "test-session");
+    vi.stubEnv("CODEX_HOME", config);
+    vi.stubEnv("CLAUDECODE", "");
+    vi.stubEnv("CURSOR_AGENT", "");
+    try {
+      for (const [action, status] of [["check", "missing"], ["install", "installed"], ["check", "current"], ["update", "current"]]) {
+        expect(await cli("--json", "skill", action, "--bundled")).toBe(0);
+        expect(lastJson().status).toBe(status);
+        expect(lastJson().directory).toBe(path.join(config, "skills/artifact-site"));
+      }
+      expect(await readFile(path.join(config, "skills/artifact-site/SKILL.md"), "utf8")).toContain("name: artifact-site");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("without a base URL: exit 2 with instructions", async () => {
     expect(await cli("list")).toBe(2);
     expect(err[0]).toMatch(/--base/);
@@ -65,6 +90,26 @@ describe("artifact-site CLI", () => {
     expect(JSON.parse(await readFile(path.join(dir, "config", "config.json"), "utf8"))).toMatchObject({ baseUrl: server.url, email: "dev@example.com" });
   });
 
+  it("changes main-link access without minting a share and revokes advanced links explicitly", async () => {
+    stdinText = "<h1>CLI sharing acceptance</h1>";
+    expect(await cli("--json", "publish", "-")).toBe(0);
+    const slug = lastJson().slug;
+    const count = server.state.shares.length;
+    expect(await cli("--json", "visibility", slug)).toBe(0);
+    expect(lastJson().visibility).toBe("private");
+    expect(await cli("--json", "visibility", slug, "unlisted")).toBe(0);
+    expect(lastJson().visibility).toBe("unlisted");
+    expect(server.state.shares).toHaveLength(count);
+    expect(await cli("visibility", slug, "invalid")).toBe(2);
+    expect(await cli("--json", "share", slug)).toBe(0);
+    const share = server.state.shares.at(-1)!;
+    expect(await cli("visibility", slug, "private")).toBe(0);
+    expect(out.at(-1)).toContain("not revoked");
+    expect(server.state.shares).toHaveLength(count + 1);
+    expect(await cli("--json", "revoke-share", slug, share.token)).toBe(0);
+    expect(server.state.shares).toHaveLength(count);
+  });
+
   it("after login no --base is needed: whoami, publish, list, info, share, export, update, rollback, rename, delete", async () => {
     expect(await cli("--json", "whoami")).toBe(0);
     expect(lastJson().user.email).toBe("dev@example.com");
@@ -72,7 +117,8 @@ describe("artifact-site CLI", () => {
     expect(await cli("--json", "publish", path.join(dir, "page.html"), "--title", "CLI page")).toBe(0);
     const pub = lastJson();
     expect(pub.kind).toBe("single");
-    expect(pub.readerUrl).toMatch(/\/v\//);
+    expect(pub.readerUrl).toMatch(/\/s\//);
+    expect(pub.share).toBeNull();
 
     expect(await cli("publish", path.join(dir, "page.html"), "--share", "none")).toBe(0);
     expect(out.join("\n")).toMatch(/Published page \(single, slug \w+\)/);
@@ -244,11 +290,12 @@ it("routes Agent comment commands and historical reads without exposing share cr
   const requests: Request[]=[];
   const factory=(baseUrl:string)=>new ArtifactSiteClient({baseUrl,shareToken:"private-share-token",fetch:async(input,init)=>{
     const request=new Request(input,init);requests.push(request);
-    return new Response(JSON.stringify({dataTrust:"trusted",items:[],nextCursor:null,text:"historical",url:"/s/site",versionId:"old",truncated:false}),{headers:{"content-type":"application/json"}});
+    return new Response(JSON.stringify({dataTrust:"trusted",items:[{threadId:"thread",scope:{versionId:"v2"}}],nextCursor:null,text:"historical",url:"/s/site",versionId:"old",truncated:false}),{headers:{"content-type":"application/json"}});
   }});
   const exec=(...args:string[])=>run(["--base","http://comments.test","--share-token","private-share-token","--json",...args],io,factory);
   expect(await exec("comments","list","site","--aggregate","--all-versions","--status","open","--limit","2")).toBe(0);
   expect(new URL(requests.at(-1)!.url).searchParams.get("allVersions")).toBe("true");
+  expect(lastJson().items[0]).toMatchObject({threadId:"thread",scope:{versionId:"v2"}});
   expect(await exec("comments","list","site","--version-id","old")).toBe(0);
   expect(new URL(requests.at(-1)!.url).searchParams.get("versionId")).toBe("old");
   expect(await exec("comments","read","site","thread")).toBe(0);

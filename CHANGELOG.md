@@ -5,7 +5,137 @@ versions follow semver. Tagging `vX.Y.Z` publishes `ghcr.io/lexmount/artifact-si
 
 ## Unreleased
 
-Nothing yet.
+- Prepare CLI 0.6.2 against the public server API: remove unsupported data, record-collection
+  and offline-snapshot commands and publication flags; reject ignored download-file and
+  rollback-lock options before sending requests. Restore ZIP export and fixed-version shares.
+- Rebuild the bundled skill from the open-source runtime and API contract, removing unsupported
+  data persistence and comment inheritance instructions. Clean compiled output before packaging
+  so removed commands cannot survive in the npm distribution.
+
+## 0.6.1 — 2026-11-24
+
+- Remove the global site browser and its navigation from Administration. The System action-log viewer supports exact target IDs, requires and audits a reason for reading a known site's records, and refreshes the unfiltered log after maintenance without replaying prior site reads. Existing user-ID and known system-target filters need no management reason; unresolved targets and sites without a valid reason share a 404 response to prevent existence probing. Overview statistics remain available; site events in global audit views are limited to the signed-in administrator’s own actions.
+- Retire `GET /api/admin/sites` with HTTP 410 for all credentials. Limit authorization site choices to owned sites and site-administrator grants assigned directly to the user, without group, platform or tenant administrator discovery overrides. Remove the file list from tenant-detail responses. Add an audited exact-address/ID lookup and Site actions form for assignment, take-down, deletion and recovery without an operator token. Authorization management supports the same exact lookup with a reason. Tenant audit collections expose only workspace governance events. Exact authorization lookup returns the same unavailable response for unknown, deleted, disabled-workspace or unauthorized sites. Deep site paths, app-relative paths under a mount prefix, and version-share URLs are accepted. Revoked and expired share links remain historical identifiers under independent management authorization; share access remains denied. Exact lookups distinguish elevated management/operator access from ordinary access in the audit trail; editing the lookup form preserves an independently selected authorization resource. Console mutations use stable site-ID routes while the legacy slug routes remain available.
+
+- Default internal admin-log reads to the visible scope; complete site history requires an explicit scope after authorization. Keep user-level sharing-default changes in workspace audit history. Normalize and validate every site-mutation reason before changing state, including rejecting NUL; optional restoration reasons remain optional. Preserve readable errors for required administrative reasons. Bound mutation bodies to 4096 bytes and keep assignment reasons, including recipient attribution, on one line within 500 characters. Remove the unused administrative download component mode.
+
+- **Incompatible API change:** `POST /api/admin/sites/<slug>/owner` now requires a non-empty assignment reason. Existing scripts sending only `{"email":"recipient@example.com"}` receive HTTP 400; send `{"email":"recipient@example.com","reason":"Verified recovery request"}` instead. The same requirement applies to the new `/api/admin/sites/by-id/<site-id>/owner` route.
+
+- **Incompatible API change:** Missing sites on legacy slug PATCH/DELETE routes now return HTTP 404 with `Site not found`, replacing HTTP 400 with `No such site` (take-down/delete) or `The site is not deleted` (undelete). Existing-site state errors remain HTTP 400. Exact audit filters now reject unresolved IDs and slugs with HTTP 404 instead of silently returning empty/partial results.
+
+## CLI and skills 0.6.0 — 2026-11-24
+
+- Ship a complete layered agent skill, npm and shell installation, safe update checks and
+  checksummed deployment references. Preserve local edits and existing account credentials.
+- Add CLI data and record commands, safe streamed downloads and publication recovery needed
+  by the current references. Keep the public release's dependency updates and MCP safety hints.
+- Add a manual Release workflow for publishing the CLI and skill assets independently of
+  the server image. The CLI release tag is immutable; interrupted uploads remain drafts.
+
+## 0.5.0 — 2026-11-23
+
+- Preserve trailing slashes in OIDC issuer identifiers so Authentik sign-in and back-channel logout work, while retaining exact discovery and token issuer validation. Configure the issuer exactly as advertised by the provider.
+
+- Upgrade Next.js to 16.4.6 and sharp to 0.35.5, and disable the unused image optimizer while continuing to serve images directly.
+
+- Update the server and CLI to MCP SDK 1.32.2 and Zod 4.6.7, and refresh affected runtime dependencies including proxy-addr. Production dependency audits report no known advisories at release preparation.
+
+- Simplify sharing controls, protect main links with passcodes, and share directly from My sites.
+- Apply sharing changes atomically to selected sites, with explicit public-access and Discover-listing confirmation.
+- Keep sharing menu actions active when touch input moves focus before the click, including Safari, while preserving keyboard navigation and outside dismissal.
+- Drag sites into folders and preview permission changes; keep content timestamps and ordering unchanged when sharing changes.
+- Put agent publishing guidance first on the homepage and align navigation and directory action icons.
+- Add anonymous `/AGENTS.md` and `/llms.txt` discovery documents, and preserve canonical subpaths in agent documentation links and standalone images.
+
+- Browse uploaded folders and ZIP/RAR/7z/TAR packages as file directories, with sandboxed previews and authorized original downloads.
+- Process packages in recoverable background jobs; resume archive chunks across browser, CLI and MCP uploads and inspect progress in Upload tasks.
+- Trace upload timings and support authorized S3 downloads with consistent range handling.
+- Add `make upgradecn` for upgrades using the USTC Debian package mirror.
+
+- Browse shared collections by folder, with permission-filtered counts, search and links that preserve the selected folder through sign-in.
+- Add automatic OIDC sign-in and explicit account switching. Respect local sign-out, preserve return destinations, and protect the selected account from delayed login responses.
+- Support opt-in OAuth identity claims through UserInfo, preserve them during artifact-scope consent, and declare explicit MCP tool safety hints.
+- Distinguish access denial, missing sites and missing versions, with sign-in, retry and account-switch actions that preserve the original URL.
+- Filter My works by sharing status and show public author names in Recently viewed. Existing login identifiers are never backfilled as author names.
+- Recover stalled or failed browser account checks through a same-tab retry without repeatedly refreshing My sites.
+
+- Serve static card thumbnails without scripts, event handlers, or embedded pages to avoid sandbox script errors in the browser console; preserve PDF filename posters and escaped noscript text, and retain existing iframe permissions and preview CSP.
+
+- Show recoverable account-page errors when tenant access or browser-artifact checks fail, with independent retries that preserve other available account actions.
+
+- Show collection sharing beside the All sites heading with a shared-state icon badge. Replace the account Workspaces entry with role-appropriate tenant settings, and separate explicit browser-artifact claiming into a default-tenant confirmation page.
+
+- Preserve folder icons with a shared-link badge, expose folder actions beside the heading, and confirm renames in a cancellable dialog. Clarify folder-sharing visibility effects in English and Simplified Chinese.
+
+- Keep personal-site rows stable while sharing summaries load, use compact access labels, and omit default-source notices in the list.
+
+
+- Keep scope-sharing confirmation buttons separate from scrolling permission previews. Simplify default document sharing, show personal preferences only for the default publishing tenant, group tenant defaults under Settings, open tenant details from list rows, and align sharing icons. Updated English and Simplified Chinese UI.
+
+- Keep copies of revoked-scope documents private, including when sharing changes during the copy.
+
+
+- Keep revoked scope access closed when legacy comment settings or ownership changes create a manual override. Allow tenant and signed-in readers to load sandboxed preview resources while enforcing live permission revocation and version restrictions.
+
+- Preserve fork privacy under sharing defaults and scope rules, and retain requested official designation. Stopping a scope invalidates unavailable followers without changing their document settings; restored documents stay closed until an authorized manager resumes following. Block link copying while custom sharing edits are unsaved or saving, and allow retrying settings-load failures.
+
+- Add tenant and per-tenant personal sharing defaults for new documents, with folder and all-owned-sites sharing, permission previews, manual overrides, current-default restoration, and access-filtered collection links. Independent links and direct grants remain separate; explicit document stop-all revokes them. The new controls support English and Simplified Chinese.
+
+- Return refreshed tenant member lists to the first page so removing the last member on a page does not hide remaining members.
+
+- Allow administrators to change disabled accounts' publishing defaults without restoring access, and to re-enable a legacy disabled `init` tenant.
+
+- Add tenant administration with generated internal IDs, unique English identifiers, member roles, and default publishing tenant changes that preserve existing memberships and artifacts.
+
+- Centralize publication transactions and reader projections behind a deployment integration boundary; default publishing and access behavior remain unchanged.
+
+- Declare the mounted favicon in the initial document head so browsers do not request a root-level icon during streamed navigation.
+
+- Keep comment URL changes synchronized with the router while preserving viewer return paths, including after sharing updates refresh the page.
+
+- Open approved platform links from sandboxed previews through host confirmation, preserving browser sign-in and safe new-tab behavior in normal, shared and presentation viewers.
+
+- Fix failed sign-outs silently reloading, stale browser account state, and sign-in celebrations without a confirmed session; preserve subpath deployment URLs and invalidate account caches across tabs.
+
+### Added
+
+- A fixed `/artifact-site` Dockerfile for platforms that cannot pass build arguments;
+  the standard Dockerfile continues to default to a root deployment.
+
+- Configurable build-time URL paths for single-address deployments, including browser APIs,
+  previews, share links, login, CLI and MCP OAuth. Existing root deployments keep their defaults.
+  Document gateway redirects and discovery rewrites for moving to a new canonical address;
+  users changing addresses sign in and authorize clients again. Reserved application prefixes
+  are rejected before deployment; publish recovery links use the current component's mount.
+
+### Changed
+
+- Expire automatic artifact update notices across refreshes, allow outside-click and Escape dismissal, and avoid repeating dismissed versions.
+
+- Preserve viewer return chains through copied artifacts, browser Back/Forward and language changes without relying on Referer headers.
+
+- Save main-link visibility immediately, with pending-copy protection and failure rollback. Clarify visibility labels and icons with touch-accessible explanations. Return from a viewer to its entry page across version changes and reloads, falling back to Home for direct links.
+
+- Allow retrying failed sharing settings while the comments request is still pending; ignore replaced responses.
+
+- Adapt mobile sharing to a compact bottom sheet with inline member actions and a single-row copy footer.
+
+- Group sharing into collaborators, link access and a persistent copy footer. Prefetch basic settings, reuse session-scoped data across openings, and refresh permissions without collapsing the panel. Keep advanced data on demand and clear cached settings on account changes.
+
+- Tighten the sharing popover, restore expandable advanced-sharing drawers, move visit history to More, and edit member grants inline with searchable member choices.
+
+- Make new artifacts private by default and stop automatic CLI/MCP share creation. Add main-link visibility tools and commands, with independent sharing kept as an advanced action.
+- Simplify sharing into one main link, explicit access changes, comment settings and members. Keep new independent-link creation above the advanced list. Presentation tabs retain the host viewer and sandbox.
+- New artifacts allow authorized readers to read comments before signing in; posting requires sign-in. Pausing new discussions retains read access. Existing comment visibility and independent discussions remain unchanged.
+
+- Cloud-version links in the README and all translations now point to the current hosted address.
+
+- Advanced share-link creation stays collapsed at the top until New share link is opened.
+  Access settings load before actions become available, and failed reads offer retry.
+  Main-link access and copy feedback replace the former private-site education bubbles.
+- A toolbar immersive-preview action opens the viewed version in a new tab without platform
+  controls, retaining the preview's access checks and sandbox CSP. At widths up to 480px,
+  toolbar metadata and actions use two rows to keep version and action controls reachable.
 
 ## 0.4.0 — 2026-09-24
 

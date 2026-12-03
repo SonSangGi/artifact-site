@@ -1,3 +1,5 @@
+import { uploadMetric } from "@/lib/upload-timing";
+import { publicDiscoverySql } from "@/lib/sharing-sql";
 import { listSharesQuery } from "@/lib/share-queries";
 import { migrateNumbered } from "@/lib/migrations";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -13,7 +15,7 @@ import { config } from "@/lib/config";
 import type {
   AuditEntry, InsertShareInput, Session, Share, ShareGrant, SharePolicy, ShareRow, ShareView,
   Site, SiteOpen, SiteSummary, SiteView, SiteViewStats, User, Version, Visibility,
-  AdminAction, AdminLogEntry, AdminOverview, AdminSiteRow, AdminUserRow, SettingRow, SettingWrite,
+  AdminAction, AdminLogEntry, AdminOverview, AdminUserRow, SettingRow, SettingWrite,
   OauthAuthorization, OauthClientRecord, OauthConnection, OauthToken,
 } from "@/lib/types";
 import {
@@ -29,14 +31,11 @@ import {
   type SiteTextRow,
   type SearchHit,
   type SearchToken,
-  toAdminSiteRow,
   toAdminUserRow,
-  type AdminSiteQuery,
   type AdminUserQuery,
   type QuotaOwner,
   createEditToken,
   createId,
-  SlugConflictError,
   UserCodeConflictError,
   toAudit,
   toShare,
@@ -64,12 +63,11 @@ import {
   type UpsertUserInput,
   type DeviceGrant,
   type ListViewer,
-  type MetadataStore,
   type PublishToken,
-  type VersionCommit,
   type Row,
   toUserFolder, type UserFolder, type FolderAssignment,
-} from "@/lib/db";
+} from "@/lib/metadata-model";
+import type { AdminLogOptions, MetadataStore } from "@/lib/db";
 
 // BIGINT (oid 20) comes back as a string by default to avoid precision loss; parse to Number
 // (ms timestamps and our counts are safely < 2^53). Set once at module load.
@@ -507,6 +505,8 @@ export class PostgresStore implements MetadataStore {
     catch (error) { failure = error; throw error; }
     finally {
       const elapsed=performance.now()-started;
+      uploadMetric("db_pool", acquired-started);
+      uploadMetric("db_query", performance.now()-acquired);
       client.release(failure instanceof Error ? failure : undefined);
       if(config.perfLogMs>0 && elapsed>=config.perfLogMs) console.info("[performance]",JSON.stringify({operation:"db.query",durationMs:Math.round(elapsed),poolWaitMs:Math.round(acquired-started),queryMs:Math.round(performance.now()-acquired),waiting:this.pool.waitingCount}));
     }
@@ -614,115 +614,6 @@ export class PostgresStore implements MetadataStore {
     );
   }
 
-  async insertSiteWithVersion(site: InsertSiteInput, version: InsertVersionInput, audit?: InsertAuditInput): Promise<void> {
-    const now = Date.now();
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        "INSERT INTO sites (id, slug, title, kind, current_version_id, created_at, updated_at, deleted_at, edit_token, anon_owner_id, owner_id, visibility, tenant_id) VALUES ($1,$2,$3,$4,$5,$6,$6,NULL,$7,$8,$9,$10,$11)",
-        [site.id, site.slug, site.title, site.kind, version.id, now, site.editToken, site.anonOwnerId ?? null, site.ownerId ?? null, site.visibility, site.tenantId ?? (site.ownerId ? "init" : "anonymous")],
-      );
-      await client.query(
-        "INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-        [version.id, version.siteId, version.entry, version.fileCount, version.byteSize, version.source, now],
-      );
-      if (audit) await this.writeAuditRow(client, audit, now);
-      if (version.official) {
-        await client.query("UPDATE sites SET official_version_id=$1, official_set_at=$2, official_set_by=$3, official_revision=official_revision+1 WHERE id=$4", [version.id, now, audit?.actorUserId ?? audit?.actorAnonId ?? null, version.siteId]);
-        if (audit) await this.writeAuditRow(client, { ...audit, id: createId("aud"), action: "official.set" }, now);
-      }
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
-      // Only the slug UNIQUE constraint is retryable; a PK conflict (astronomically unlikely with
-      // UUID ids) must surface as itself, not be mistaken for a slug collision and retried uselessly.
-      const e = error as { code?: string; constraint?: string };
-      if (e?.code === "23505" && e.constraint === "sites_slug_key") throw new SlugConflictError();
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
-  async addVersionAsCurrent(siteId: string, version: InsertVersionInput, audit?: InsertAuditInput): Promise<boolean> {
-    const now = Date.now();
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      // FOR UPDATE row-locks the site so this metadata transaction is serialized against a
-      // concurrent deleteSite. It serializes the METADATA only — file writes happen outside the lock,
-      // so an edit racing a delete can still leave version files with no live owner; those transient
-      // orphans are expected and swept by reconcileOrphans.
-      const { rows } = await client.query("SELECT deleted_at FROM sites WHERE id=$1 FOR UPDATE", [siteId]);
-      if (rows.length === 0 || rows[0].deleted_at != null) {
-        await client.query("ROLLBACK");
-        return false;
-      }
-      await client.query(
-        "INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-        [version.id, version.siteId, version.entry, version.fileCount, version.byteSize, version.source, now],
-      );
-      await client.query("UPDATE sites SET current_version_id=$1, updated_at=$2 WHERE id=$3", [version.id, now, siteId]);
-      if (audit) await this.writeAuditRow(client, audit, now);
-      if (version.official) {
-        await client.query("UPDATE sites SET official_version_id=$1, official_set_at=$2, official_set_by=$3, official_revision=official_revision+1 WHERE id=$4", [version.id, now, audit?.actorUserId ?? audit?.actorAnonId ?? null, version.siteId]);
-        if (audit) await this.writeAuditRow(client, { ...audit, id: createId("aud"), action: "official.set" }, now);
-      }
-      await client.query("COMMIT");
-      return true;
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
-  async addVersionAsCurrentIfCurrentIs(
-    siteId: string,
-    expectedCurrentVersionId: string,
-    version: InsertVersionInput,
-    audit?: InsertAuditInput,
-  ): Promise<VersionCommit> {
-    const now = Date.now();
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      // Same FOR UPDATE row lock as addVersionAsCurrent, reading current_version_id under it so the
-      // compare and the set cannot straddle another writer's commit.
-      const { rows } = await client.query(
-        "SELECT deleted_at, current_version_id FROM sites WHERE id=$1 FOR UPDATE",
-        [siteId],
-      );
-      if (rows.length === 0 || rows[0].deleted_at != null) {
-        await client.query("ROLLBACK");
-        return "gone";
-      }
-      if ((rows[0].current_version_id ?? "") !== expectedCurrentVersionId) {
-        await client.query("ROLLBACK");
-        return "stale";
-      }
-      await client.query(
-        "INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-        [version.id, version.siteId, version.entry, version.fileCount, version.byteSize, version.source, now],
-      );
-      await client.query("UPDATE sites SET current_version_id=$1, updated_at=$2 WHERE id=$3", [version.id, now, siteId]);
-      if (audit) await this.writeAuditRow(client, audit, now);
-      if (version.official) {
-        await client.query("UPDATE sites SET official_version_id=$1, official_set_at=$2, official_set_by=$3, official_revision=official_revision+1 WHERE id=$4", [version.id, now, audit?.actorUserId ?? audit?.actorAnonId ?? null, version.siteId]);
-        if (audit) await this.writeAuditRow(client, { ...audit, id: createId("aud"), action: "official.set" }, now);
-      }
-      await client.query("COMMIT");
-      return "applied";
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
   async insertAudit(input: InsertAuditInput): Promise<void> {
     const client = await this.pool.connect();
     try {
@@ -791,7 +682,7 @@ export class PostgresStore implements MetadataStore {
       FROM sites s
       LEFT JOIN versions v ON v.id = s.current_version_id
       WHERE EXISTS (SELECT 1 FROM tenants rt WHERE rt.id=s.tenant_id AND rt.disabled_at IS NULL) AND s.deleted_at IS NULL AND s.current_version_id IS NOT NULL
-        AND ((COALESCE(s.visibility, 'public') = 'public' AND s.taken_down_at IS NULL)
+        AND ((${publicDiscoverySql})
              OR (s.owner_id = $1 AND EXISTS (SELECT 1 FROM authorization_tenant_members tm WHERE tm.tenant_id=s.tenant_id AND tm.user_id=s.owner_id))
              OR (s.owner_id IS NULL AND s.anon_owner_id = $2)
              OR EXISTS (SELECT 1 FROM authorization_site_members c
@@ -810,8 +701,8 @@ export class PostgresStore implements MetadataStore {
 
   async insertVersion(input: InsertVersionInput): Promise<void> {
     await this.pool.query(
-      "INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-      [input.id, input.siteId, input.entry, input.fileCount, input.byteSize, input.source, Date.now()],
+      "INSERT INTO versions (id, site_id, entry, file_count, byte_size, source, created_at, package_meta) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+      [input.id, input.siteId, input.entry, input.fileCount, input.byteSize, input.source, Date.now(), input.packageMeta ? JSON.stringify(input.packageMeta) : null],
     );
   }
 
@@ -926,8 +817,8 @@ export class PostgresStore implements MetadataStore {
   }
 
   async updateSiteVisibility(siteId: string, visibility: Visibility): Promise<void> {
-    await this.pool.query("UPDATE sites SET visibility=$1, updated_at=$2 WHERE id=$3 AND deleted_at IS NULL",
-      [visibility, Date.now(), siteId]);
+    await this.pool.query("UPDATE sites SET visibility=$1 WHERE id=$2 AND deleted_at IS NULL",
+      [visibility, siteId]);
   }
 
   async listAudienceExcludedUserIds(siteId: string): Promise<string[]> {
@@ -937,7 +828,7 @@ export class PostgresStore implements MetadataStore {
 
   // --- share links -------------------------------------------------------------
   // Every statement below is written to match db-sqlite.ts predicate for predicate, ORDER BY for
-  // ORDER BY. listLiveShares and shareAdmits are the read gate: a divergence between the two
+  // ORDER BY. listLiveShares feeds the read gate: a divergence between the two
   // backends is not a cosmetic drift, it is someone reading an artifact they were never admitted to
   // — and only in production, since the suite runs on SQLite.
 
@@ -1055,25 +946,6 @@ export class PostgresStore implements MetadataStore {
         WHERE g.share_id=$1
         ORDER BY g.granted_at, COALESCE(g.user_id, g.email)`, [shareId]);
     return (rows as Row[]).map(toShareGrantRow);
-  }
-
-  async shareAdmits(shareId: string, userId: string, verifiedEmail: string | null): Promise<boolean> {
-    // `|| null` so an empty string cannot stand in for a verified address.
-    const email = verifiedEmail || null;
-    // Two arms, and the e-mail arm is explicitly gated on the PARAMETER being non-null. SQL's own
-    // NULL semantics would already refuse to match (`lower(email) = lower(NULL)` is NULL, not true),
-    // but this is the one predicate in the file where "no verified address admits nobody" must be
-    // legible rather than inferred — a later edit that reaches for COALESCE would otherwise turn
-    // every e-mail grant into a wildcard.
-    // An e-mail row can never be admitted by the account arm either: its user_id is NULL, and
-    // `NULL = $2` is NULL.
-    const row = await this.one(
-      `SELECT 1 AS ok FROM share_grants
-        WHERE share_id=$1
-          AND (user_id = $2 OR ($3::text IS NOT NULL AND email IS NOT NULL AND lower(email) = lower($3)))
-        LIMIT 1`,
-      [shareId, userId, email]);
-    return row != null;
   }
 
   async recordShareView(view: ShareView): Promise<void> {
@@ -1684,9 +1556,9 @@ export class PostgresStore implements MetadataStore {
       [e.id, e.actorKind, e.actorUserId, e.action, e.targetKind, e.targetId, e.reason, e.ip, e.createdAt]);
   }
 
-  async listAdminLog(opts: { targetId?: string | null; limit: number }): Promise<AdminLogEntry[]> {
+  async listAdminLog(opts: AdminLogOptions): Promise<AdminLogEntry[]> {
     const { rows } = await this.pool.query(
-      "SELECT * FROM admin_log WHERE ($1::text IS NULL OR target_id = $1) ORDER BY created_at DESC, id LIMIT $2", [opts.targetId ?? null, opts.limit]);
+      "SELECT * FROM admin_log WHERE ($1::text IS NULL OR target_id = $1) AND ($3::boolean OR target_kind<>'site' OR (actor_kind='user' AND actor_user_id=$4)) ORDER BY created_at DESC, id LIMIT $2", [opts.targetId ?? null, opts.limit, opts.scope === "all", opts.viewerUserId ?? null]);
     return (rows as Row[]).map(toAdminLog);
   }
 
@@ -1736,7 +1608,7 @@ export class PostgresStore implements MetadataStore {
       JOIN sites s ON s.id = t.site_id AND s.current_version_id = t.version_id,
            to_tsquery('simple', $3) q
       WHERE EXISTS (SELECT 1 FROM tenants rt WHERE rt.id=s.tenant_id AND rt.disabled_at IS NULL) AND s.deleted_at IS NULL AND t.tokens @@ q
-        AND ((COALESCE(s.visibility, 'public') = 'public' AND s.taken_down_at IS NULL)
+        AND ((${publicDiscoverySql})
              OR (s.owner_id = $1 AND EXISTS (SELECT 1 FROM authorization_tenant_members tm WHERE tm.tenant_id=s.tenant_id AND tm.user_id=s.owner_id))
              OR (s.owner_id IS NULL AND s.anon_owner_id = $2)
              OR EXISTS (SELECT 1 FROM authorization_site_members c WHERE c.site_id = s.id AND c.subject_type<>'everyone' AND c.user_id = $1))
@@ -1800,24 +1672,6 @@ export class PostgresStore implements MetadataStore {
       ORDER BY ${order}, u.id
       LIMIT $4 OFFSET $5`, [opts.q, likeContains(opts.q), opts.disabledOnly, opts.limit, opts.offset]);
     return { rows: (rows as Row[]).map(toAdminUserRow), total: Number((rows[0] as Row | undefined)?.total ?? 0) };
-  }
-
-  async listSitesAdmin(opts: AdminSiteQuery): Promise<{ rows: AdminSiteRow[]; total: number }> {
-    const { rows } = await this.pool.query(`
-      SELECT s.*, u.email AS owner_email, u.display_name AS owner_name, COUNT(*) OVER() AS total,
-             (SELECT COUNT(*) FROM versions v WHERE v.site_id = s.id) AS version_count,
-             (SELECT COALESCE(SUM(v.byte_size), 0) FROM versions v WHERE v.site_id = s.id) AS byte_total
-      FROM sites s LEFT JOIN users u ON u.id = s.owner_id
-      WHERE ($1 = '' OR lower(s.title) LIKE $2 ESCAPE '\\' OR lower(s.slug) LIKE $2 ESCAPE '\\' OR lower(COALESCE(u.email, '')) LIKE $2 ESCAPE '\\')
-        AND ($3::text IS NULL OR s.owner_id = $3)
-        AND ($4 = false OR s.owner_id IS NULL)
-        AND CASE $5 WHEN 'deleted' THEN (s.deleted_at IS NOT NULL AND s.purged_at IS NULL)
-                    WHEN 'taken_down' THEN (s.deleted_at IS NULL AND s.taken_down_at IS NOT NULL)
-                    ELSE s.deleted_at IS NULL END
-      ORDER BY s.updated_at DESC, s.id
-      LIMIT $6 OFFSET $7`,
-      [opts.q, likeContains(opts.q), opts.ownerId, opts.anonymousOnly, opts.state, opts.limit, opts.offset]);
-    return { rows: (rows as Row[]).map(toAdminSiteRow), total: Number((rows[0] as Row | undefined)?.total ?? 0) };
   }
 
   // --- quotas and expiry --------------------------------------------------------

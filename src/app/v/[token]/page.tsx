@@ -1,3 +1,7 @@
+import PackageNavigation from "@/components/package-navigation";
+import { siteAuthorName } from "@/lib/site-author";
+import { publicationPolicy } from "@/lib/publication-policy";
+import { appPath } from "@/lib/app-path";
 import RecentUnavailable from "@/components/recent-unavailable";
 import RecentTracker from "@/components/recent-tracker";
 import { tenantActive } from "@/lib/rbac-access";
@@ -20,6 +24,7 @@ import Link from "next/link";
 import ViewerBrand from "@/components/viewer-brand";
 import { ExternalLink, Pencil } from "lucide-react";
 import { config } from "@/lib/config";
+import PresentationViewer from "@/components/presentation-viewer";
 import SharedCommentShell from "@/components/comments/shared-comment-shell";
 import Assistant from "@/components/assistant";
 import { getShareByTokenHash, getSite, getVersion } from "@/lib/db";
@@ -76,8 +81,9 @@ const PROTECTED_DESCRIPTION: Record<Exclude<SharePolicy, "public">, string> = {
 const resolveTarget = cache(async (siteId: string, versionId?: string | null): Promise<{ site: Site; version: Version } | null> => {
   const site = await getSite(siteId);
   if (!site || site.deletedAt || site.takenDownAt || !(await tenantActive(site.tenantId)) || !site.currentVersionId) return null;
-  const version = await getVersion(versionId || site.currentVersionId);
-  return version && version.siteId===site.id ? { site, version } : null;
+  const external = await publicationPolicy.externalSite(site);
+  const version = await getVersion(versionId || external.currentVersionId);
+  return version && version.siteId === site.id && await publicationPolicy.allowsVersion(site, version.id) ? { site: external, version } : null;
 });
 
 /** The artifact's own `<meta name="description">`, or null. Best-effort: unreadable storage makes
@@ -137,10 +143,10 @@ export default async function SharedViewPage({
   params, searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ e?: string; version?: string }>;
+  searchParams: Promise<{ e?: string; presentation?: string; version?: string }>;
 }) {
   const { token } = await params;
-  const { e, version: requestedVersion } = await searchParams;
+  const { e, version: requestedVersion, presentation } = await searchParams;
 
   // Server components get no Request, so rebuild the one the gate AND the view log need — the
   // credentials (session + anonymous id + the passcode grant + scheme), plus the reader's address
@@ -167,8 +173,10 @@ export default async function SharedViewPage({
 
   // Q&A mode: the assistant appears for THIS link's readers only when its owner switched it on —
   // and it carries no edit coordinates (see buildAssistantContext's null-site arm).
+  if (presentation === "1") return <PresentationViewer title={target.site.title} src={`/api/preview/${target.site.slug}?share=${encodeURIComponent(token)}&v=${encodeURIComponent(target.version.id)}`} returnTo={`/v/${token}${requestedVersion ? `?version=${encodeURIComponent(requestedVersion)}` : ""}`}/>;
+  const authorName = await siteAuthorName(target.site);
   return <>
-    <RecentTracker slug={target.site.slug} title={target.site.title} kind={target.site.kind}
+    <RecentTracker authorName={authorName} slug={target.site.slug} title={target.site.title} kind={target.site.kind}
       entry={target.version.entry} versionCount={1} createdAt={target.site.createdAt} updatedAt={target.site.updatedAt}
       shareToken={token} versionId={requestedVersion ?? access.share.versionId ?? undefined} />
     {reader(t, target.site, Boolean(config.assistantUrl && access.share.allowAi), token, target.version, access.share.mode, access.share.id)}
@@ -223,7 +231,7 @@ function denied(t: Translator, reason: ShareDenial, token: string, error?: strin
               `login` share is unopenable by anyone, and a button that 400s is worse than a
               sentence explaining why. */}
           {config.oidcEnabled
-            ? <a className="btn solid" href={`/api/auth/login?return_to=${returnTo}`}>{t("Sign in")}</a>
+            ? <a className="btn solid" href={appPath(`/api/auth/login?return_to=${returnTo}`)}>{t("Sign in")}</a>
             : <p className="drawer-note">{t("This deployment has no sign-in configured yet. Ask the person who shared it for a different link.")}</p>}
         </>
       ));
@@ -253,7 +261,7 @@ function passcodeForm(t: Translator, token: string, error?: string) {
     <>
       <p>{t("The person who shared this link protected it with a passcode. Enter it to view; you will not be asked again for 12 hours.")}</p>
       {message && <p className="drawer-error" role="alert">{message}</p>}
-      <form className="share-add" method="post" action={`/api/shares/${encodeURIComponent(token)}/unlock`}>
+      <form className="share-add" method="post" action={appPath(`/api/shares/${encodeURIComponent(token)}/unlock`)}>
         {/* Not type="password": this is a code someone was told out loud or pasted from a chat, not
             a secret they are trying to hide from the person next to them, and masking it only makes
             it harder to check. autoComplete off for the same reason — nothing here belongs in a
@@ -272,7 +280,7 @@ function passcodeForm(t: Translator, token: string, error?: string) {
 function reader(t: Translator, site: Site, assistant = false, token = "", version: Version, mode = "view", shareId: string) {
   const versionId = version.id;
   return (
-    <SharedCommentShell comments={{ slug: site.slug, scope: { siteId: site.id, versionId, entry: { kind: "share", shareId } }, filePath: version.entry, shareToken: token }} header={
+    <SharedCommentShell comments={{ slug: site.slug, scope: { siteId: site.id, versionId, entry: { kind: "share", shareId } }, filePath: version.entry, packagePaths: Boolean(version.packageMeta), shareToken: token }} header={
         <header className="app-header fs-bar" aria-label={t("Shared output")}>
           <div className="fs-bar-glass" aria-hidden="true" />
           <Link className="brand" href="/" aria-label={t("artifact-site home")}>
@@ -288,9 +296,9 @@ function reader(t: Translator, site: Site, assistant = false, token = "", versio
             <OfficialVersion slug={site.slug} versionId={version.id} share={token} />
           </div>
           <div className="controls">
-            {mode === "edit" && <Link className="btn" title={t("Edit")} href={`/s/${site.slug}/edit?share=${encodeURIComponent(token)}`}><Pencil size={14} aria-hidden="true" />{t("Edit")}</Link>}
+            {mode === "edit" && !version.packageMeta && <Link className="btn" title={t("Edit")} href={`/s/${site.slug}/edit?share=${encodeURIComponent(token)}`}><Pencil size={14} aria-hidden="true" />{t("Edit")}</Link>}
             {/* Pin this rendered preview to the same immutable version as its discussion. A reload follows the link again. */}
-            <a className="btn sm ghost" title={t("Open in a new tab")} href={`/api/preview/${site.slug}?share=${encodeURIComponent(token)}${versionId ? `&v=${encodeURIComponent(versionId)}` : ""}`} target="_blank" rel="noreferrer">
+            <a className="btn sm ghost" title={t("Open in a new tab")} href={appPath(`/v/${encodeURIComponent(token)}?presentation=1${versionId ? `&version=${encodeURIComponent(versionId)}` : ""}`)} target="_blank" rel="noreferrer">
               <ExternalLink size={14} aria-hidden="true" />
               {t("Open in a new tab")}
             </a>
@@ -298,15 +306,16 @@ function reader(t: Translator, site: Site, assistant = false, token = "", versio
         </header>
     }>
       <div className="fs-stage-wrap">
+        {version.packageMeta && <PackageNavigation directoryUrl={`/api/preview/${site.slug}?share=${encodeURIComponent(token)}&v=${encodeURIComponent(version.id)}`} />}
         <div className="fs-stage">
           {/* Never allow-same-origin: the artifact is untrusted code, and the served HTML carries
               its own sandbox CSP. Identical to the viewer's iframe on purpose — a reader must not
               get a laxer sandbox than the owner does. */}
           <iframe
             className="fs-frame"
-            src={`/api/preview/${site.slug}?share=${encodeURIComponent(token)}${versionId ? `&v=${encodeURIComponent(versionId)}` : ""}`}
+            src={appPath(`/api/preview/${site.slug}?share=${encodeURIComponent(token)}${versionId ? `&v=${encodeURIComponent(versionId)}` : ""}`)}
             title={site.title}
-            sandbox="allow-forms allow-modals allow-scripts allow-popups allow-downloads"
+            sandbox={version.packageMeta ? "allow-forms allow-modals allow-scripts allow-popups" : "allow-forms allow-modals allow-scripts allow-popups allow-downloads"}
             allow="fullscreen"
           />
         </div>
