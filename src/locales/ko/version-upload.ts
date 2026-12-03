@@ -13,7 +13,6 @@ export const versionUpload = {
   "New version published": "새 버전이 게시되었습니다",
   "Choose the complete new version": "새 버전 전체 선택",
   "{count} files selected": "파일 {count}개 선택됨",
-  "Choose file / ZIP": "파일 / ZIP 선택",
   "Choose folder": "폴더 선택",
   "This replaces the complete content. Old files missing from this upload will not be included.": "전체 콘텐츠가 교체됩니다. 이번 업로드에 없는 기존 파일은 포함되지 않습니다.",
   "A newer version was published while you were choosing files. Review it before continuing.": "파일을 선택하는 동안 새 버전이 게시되었습니다. 확인한 후 계속하세요.",

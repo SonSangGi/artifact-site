@@ -1,3 +1,5 @@
+import { sharingDefaults } from "./sharing-defaults";
+import { tenants } from "./tenants";
 // Korean. Keys are the English source strings exactly as written in code.
 // One file per feature area — add a new area file here rather than growing a single dictionary.
 import type { Messages } from "@/lib/i18n";
@@ -12,6 +14,7 @@ import { agentGuide } from "./agent-guide";
 import { admin } from "./admin";
 
 export const ko: Messages = {
+  ...sharingDefaults,
   ...common,
   ...versionUpload,
   ...authorization,
@@ -21,4 +24,5 @@ export const ko: Messages = {
   ...pages,
   ...admin,
   ...agentGuide,
+  ...tenants,
 };

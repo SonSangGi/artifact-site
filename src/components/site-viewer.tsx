@@ -420,7 +420,7 @@ export default function SiteViewer(props: {
             className="fs-frame"
             src={`/api/preview/${slug}/?v=${encodeURIComponent(viewedVersion)}&r=${frameKey}`}
             title={title}
-            sandbox={props.packageMode ? "allow-forms allow-modals allow-scripts allow-popups" : "allow-forms allow-modals allow-scripts allow-popups allow-downloads"}
+            sandbox={props.packageMode ? "allow-forms allow-modals allow-scripts allow-popups allow-popups-to-escape-sandbox" : "allow-forms allow-modals allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"}
             allow="fullscreen"
           />
         </div>

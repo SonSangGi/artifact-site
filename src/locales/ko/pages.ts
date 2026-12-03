@@ -39,14 +39,10 @@ export const pages: Messages = {
 
   // Home
   "link": "링크",
-  "HTML, folders, PDFs and Office documents all become shareable links.": "HTML, 폴더, PDF, Office 문서를 모두 공유 링크로 만들 수 있습니다.",
-  "Publish this project's output (a web page or a PDF/Office document) to artifact-site. Publishing guide: {url}":
-    "이 프로젝트의 결과물(웹페이지 또는 PDF/Office 문서)을 artifact-site에 게시해 줘. 게시 가이드: {url}",
 
   // Not found
   "Site not found — artifact-site": "사이트를 찾을 수 없음 — artifact-site",
   "Site not found": "사이트를 찾을 수 없음",
-  "The site this link points to does not exist or has been deleted.": "이 링크의 사이트가 없거나 삭제되었습니다.",
 
   // /activate
   "Device authorization": "기기 승인",
@@ -70,7 +66,6 @@ export const pages: Messages = {
 
   // /me
   "Account views": "계정 보기",
-  "Created by me": "내가 만든 항목",
   "I can edit": "편집 가능한 항목",
   "Publish tokens": "게시 토큰",
 
@@ -118,4 +113,32 @@ export const pages: Messages = {
   "Shared output": "공유된 결과물",
   "Read-only share": "읽기 전용 공유",
   "Open in a new tab": "새 탭에서 열기",
+  "Manage your agent’s work,": "에이전트의 작업물을 관리하고,",
+  "build a bridge to collaboration.": "협업으로 연결하세요.",
+  "Share pages, reports and documents with one link.": "페이지, 보고서, 문서를 링크 하나로 공유하세요.",
+  "Discuss together, then let an agent keep improving it.": "함께 토론하고, 에이전트가 계속 개선하도록 맡기세요.",
+  "Copy prompt for agent": "에이전트용 프롬프트 복사",
+  "Or": "또는",
+  "upload an artifact": "아티팩트 업로드",
+  "Copy, then paste into the agent you already use.": "복사한 뒤 사용 중인 에이전트에 붙여넣으세요.",
+  "Could not copy automatically. Select the prompt below and copy it manually.": "자동으로 복사하지 못했습니다. 아래 프롬프트를 선택해 직접 복사하세요.",
+  "Ask your agent to host something, or upload an artifact above.": "에이전트에게 호스팅을 요청하거나 위에서 아티팩트를 업로드하세요.",
+  "Identity: identify your account to the connected application": "계정 식별: 연결된 애플리케이션이 내 계정을 식별할 수 있습니다",
+  "Email: share your verified email address with the connected application": "이메일: 연결된 애플리케이션에 인증된 이메일 주소를 공유합니다",
+  "The site this link points to does not exist or has been deleted. Check that the link is correct.": "이 링크의 사이트가 없거나 삭제되었습니다. 링크가 올바른지 확인하세요.",
+  "Back to site": "사이트로 돌아가기",
+  "Retry access": "액세스 다시 시도",
+  "You do not have permission to edit this site. Contact the site owner or the person who sent you the link to request edit access.": "이 사이트를 편집할 권한이 없습니다. 사이트 소유자나 링크를 보낸 사람에게 편집 권한을 요청하세요.",
+  "Access denied": "액세스 권한 없음",
+  "Access denied — artifact-site": "액세스 권한 없음 — artifact-site",
+  "You are not signed in. Sign in, then try opening this link again.": "로그인하지 않았습니다. 로그인한 뒤 이 링크를 다시 열어 보세요.",
+  "Your current account does not have access to this site. Contact the site owner or the person who sent you the link, then retry once access is granted.": "현재 계정에는 이 사이트에 대한 액세스 권한이 없습니다. 사이트 소유자나 링크를 보낸 사람에게 문의하고, 권한을 받은 뒤 다시 시도하세요.",
+  "You do not have access to this site. Contact the site owner or the person who sent you the link, then retry once access is granted.": "이 사이트에 대한 액세스 권한이 없습니다. 사이트 소유자나 링크를 보낸 사람에게 문의하고, 권한을 받은 뒤 다시 시도하세요.",
+  "Current account: {account}": "현재 계정: {account}",
+  "Sign in and retry": "로그인 후 다시 시도",
+  "Version not found": "버전을 찾을 수 없음",
+  "Version not found — artifact-site": "버전을 찾을 수 없음 — artifact-site",
+  "The version this link points to does not exist or has been deleted. Try opening the current version of the site.": "이 링크의 버전이 없거나 삭제되었습니다. 사이트의 현재 버전을 열어 보세요.",
+  "Open current version": "현재 버전 열기",
+  "Site taken down": "사이트 게시 중단됨",
 };

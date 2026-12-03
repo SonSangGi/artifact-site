@@ -182,5 +182,12 @@ export const comments: Messages = {
   "Adjusted version": "반영한 버전",
   "No linked version": "연결된 버전 없음",
   "The original discussion stays on its version and remains open until explicitly ended.": "원래 토론은 해당 버전에 남아 있으며, 직접 종료하기 전까지 열려 있습니다.",
-  "Dismiss": "닫기"
+  "Dismiss": "닫기",
+  "All authorized discussions": "권한이 있는 모든 토론",
+  "Each reply stays in its original discussion.": "각 답글은 원래 토론에 그대로 남습니다.",
+  "Artifact discussion": "아티팩트 토론",
+  "Independent discussion": "개별 토론",
+  "Comments follow this artifact’s access settings.": "댓글은 이 아티팩트의 액세스 설정을 따릅니다.",
+  "Comments here are separate from the artifact and other links.": "이곳의 댓글은 아티팩트 및 다른 링크의 댓글과 분리되어 있습니다.",
+  "Pause new comments": "새 댓글 일시 중지",
 };

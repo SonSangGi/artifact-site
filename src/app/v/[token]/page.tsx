@@ -315,7 +315,7 @@ function reader(t: Translator, site: Site, assistant = false, token = "", versio
             className="fs-frame"
             src={appPath(`/api/preview/${site.slug}?share=${encodeURIComponent(token)}${versionId ? `&v=${encodeURIComponent(versionId)}` : ""}`)}
             title={site.title}
-            sandbox={version.packageMeta ? "allow-forms allow-modals allow-scripts allow-popups" : "allow-forms allow-modals allow-scripts allow-popups allow-downloads"}
+            sandbox={version.packageMeta ? "allow-forms allow-modals allow-scripts allow-popups allow-popups-to-escape-sandbox" : "allow-forms allow-modals allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"}
             allow="fullscreen"
           />
         </div>

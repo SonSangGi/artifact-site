@@ -8,11 +8,16 @@ import { SESSION_COOKIE_NAMES } from "@/lib/session-cookie";
 // checks that a session cookie or a Bearer token is present; the server still authorizes every
 // request as before, so a forged cookie gets nothing beyond the sign-in redirect it would have got.
 
-/** Paths a visitor without a session may open (prefix match). */
+/** Paths a visitor without a session may open (prefix match). Each of these is authorized by the
+ *  server per artifact (visibility / main-link access / share token), so a private artifact still
+ *  answers "sign in" or 404 — the gate only hides the platform itself (home, Explore, My sites…). */
 const PUBLIC_PREFIXES = [
   "/v/", // share-link reader page
+  "/s/", // artifact main link (public / passcode main links are readable without an account)
+  "/c/", // shared collection (folder) link
   "/api/preview/", // sandboxed artifact body (authorized by share token / signed URL)
   "/api/shares/", // share-link resolution (passcode etc.)
+  "/api/collections/", // shared collection listing
   "/api/auth/", // OIDC login / callback / logout / me
   "/v1/access/", // legacy OIDC callback path
   "/oauth/", // MCP OAuth endpoints (authorize itself asks for sign-in)
@@ -23,12 +28,14 @@ const PUBLIC_PREFIXES = [
   "/brand/", // public/brand (logo shown on the share page)
 ];
 
-const PUBLIC_EXACT = new Set(["/mcp", "/for-agents.md", "/robots.txt", "/favicon.ico", "/icon.png"]);
+const PUBLIC_EXACT = new Set(["/mcp", "/for-agents.md", "/AGENTS.md", "/llms.txt", "/robots.txt", "/favicon.ico", "/icon.png"]);
 
 function isPublic(request: NextRequest): boolean {
   const { pathname } = request.nextUrl;
   if (PUBLIC_EXACT.has(pathname)) return true;
   if (PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) return true;
+  // Per-artifact API used by the viewers (/api/sites/<slug>/…). The bare catalog /api/sites stays gated.
+  if (/^\/api\/sites\/[^/]+/.test(pathname)) return true;
   // Calls made from a share-link page (comments, official version) carry the share token.
   if (request.headers.has("x-artifact-share")) return true;
   return false;

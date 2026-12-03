@@ -7,8 +7,6 @@ export const editor: Messages = {
   "All files come from earlier version {label}. Saving creates a new latest version; {label} and the official version remain unchanged.": "모든 파일은 이전 버전 {label}에서 가져왔습니다. 저장하면 새 최신 버전이 만들어지며, {label}과 정식 버전은 바뀌지 않습니다.",
 
   // site-viewer
-  "Published · This site is private. Create a share link under Sharing settings to invite more people":
-    "게시됨 · 비공개 사이트입니다. 다른 사람을 초대하려면 공유 설정에서 공유 링크를 만드세요",
   "Published · Copy the link under Sharing settings": "게시됨 · 공유 설정에서 링크를 복사하세요",
   "Rename failed": "이름을 바꾸지 못했습니다",
   "Renamed": "이름을 바꿨습니다",
@@ -30,9 +28,6 @@ export const editor: Messages = {
   "Sharing settings": "공유 설정",
   "Sign in required": "로그인 필요",
   "Edit": "편집",
-  "Open the artifact itself in a new window (without this action bar). This is not a share link — use Sharing settings to show it to others.":
-    "작업 표시줄 없이 아티팩트만 새 창에서 엽니다. 공유 링크가 아니므로 다른 사람에게 보여 주려면 공유 설정을 사용하세요.",
-  "Open the artifact itself in a new window, without this action bar.": "작업 표시줄 없이 아티팩트만 새 창에서 엽니다.",
   "Open in new window": "새 창에서 열기",
   "Action bar: opens automatically. Click to switch to manual": "작업 표시줄: 자동으로 열림. 클릭하면 수동으로 전환",
   "Action bar: opens manually. Click to switch to automatic": "작업 표시줄: 수동으로 열림. 클릭하면 자동으로 전환",
@@ -147,4 +142,6 @@ export const editor: Messages = {
   "Edit this": "이 부분 수정",
   "Modify this artifact according to my selection, then publish it as a new version. First read the manual at artifactHub.skill in the context (it includes the steps to obtain a publish token) and follow it.":
     "내가 선택한 부분에 따라 이 아티팩트를 수정한 뒤 새 버전으로 게시해 주세요. 먼저 컨텍스트의 artifactHub.skill 매뉴얼(게시 토큰 발급 절차 포함)을 읽고 그대로 따라 주세요.",
+  "Created · Private. Change access in Sharing when you are ready.": "생성됨 · 비공개. 준비되면 공유에서 액세스 설정을 변경하세요.",
+  "Open presentation mode. Access stays unchanged.": "프레젠테이션 모드를 엽니다. 액세스 설정은 바뀌지 않습니다.",
 };

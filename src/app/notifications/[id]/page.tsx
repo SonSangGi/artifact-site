@@ -66,7 +66,7 @@ export default async function NotificationTargetPage({
             className="fs-frame"
             title={target.site.title}
             src={appPath(`/api/preview/${encodeURIComponent(target.site.slug)}?v=${encodeURIComponent(version.id)}`)}
-            sandbox="allow-forms allow-modals allow-scripts allow-popups allow-downloads"
+            sandbox="allow-forms allow-modals allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"
           />
         </div>
       </div>

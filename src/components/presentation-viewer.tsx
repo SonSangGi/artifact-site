@@ -11,7 +11,7 @@ export default function PresentationViewer({ src, title, returnTo }: { src: stri
   const t = useT();
   const frameRef = useRef<HTMLIFrameElement>(null);
   return <main className="viewer-presentation">
-    <iframe ref={frameRef} title={title} src={appPath(src)} sandbox="allow-forms allow-modals allow-scripts allow-popups allow-downloads" allow="fullscreen"/>
+    <iframe ref={frameRef} title={title} src={appPath(src)} sandbox="allow-forms allow-modals allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads" allow="fullscreen"/>
     <PreviewNavigation frameRef={frameRef} />
     <Link className="btn presentation-exit" href={returnTo}><Minimize2 size={14}/>{t("Exit presentation")}</Link>
   </main>;

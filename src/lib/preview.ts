@@ -18,7 +18,7 @@ import { getStorage, safeRelativePath, StorageError } from "@/lib/storage";
 import { headInsertionIndex } from "@/lib/text-writeback";
 
 /** Iframe isolation directive served with every preview response. Compose via composePreviewCsp. */
-export const PREVIEW_SANDBOX_CSP = "sandbox allow-downloads allow-forms allow-modals allow-popups allow-scripts";
+export const PREVIEW_SANDBOX_CSP = "sandbox allow-downloads allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts";
 
 // KNOWN DEV-ONLY LIMITATION — a hosted Next.js artifact does not render under `npm run dev`.
 // `next dev` blocks cross-origin reads of every path containing `_next`, and such an artifact

@@ -4,12 +4,13 @@
 
 ## Branches
 - `main`: upstream mirror (do not commit here)
-- `sanggi`: deployed branch = an upstream release tag + the changes below
+- `sanggi`: deployed branch = an upstream release tag + the changes below (currently v0.6.2)
 
 ## Changes on top of upstream
 | Change | Files |
 |---|---|
-| Login gate: everything requires sign-in (Keycloak OIDC) except share-link readers (`/v/<token>`, `/api/preview/*`, `/api/shares/*`, requests carrying `x-artifact-share`) and sign-in / OAuth / MCP / device plumbing. Bearer tokens pass through. | `src/proxy.ts` |
+| Login gate: the platform (home, Explore, My sites, admin, catalog/search APIs) requires sign-in (Keycloak OIDC). Open without an account: shared artifacts — `/v/<token>`, main links `/s/<slug>`, collections `/c/<token>`, their per-artifact APIs (`/api/sites/<slug>/…`, `/api/preview/*`, `/api/shares/*`, `/api/collections/*`) — whose access the server still decides per artifact; plus sign-in / OAuth / MCP / device plumbing and agent docs. Bearer tokens pass through. | `src/proxy.ts` |
+| Viewer iframes and the `/api/preview` CSP add `allow-popups-to-escape-sandbox`, so links an artifact opens in a new tab (external sites) are not stuck in the sandbox. Upstream deliberately omits it; keep it when merging. | `src/lib/preview.ts`, `src/components/{site-viewer,presentation-viewer}.tsx`, `src/app/v/[token]/page.tsx`, `src/app/notifications/[id]/page.tsx` |
 | Korean UI (`ko`): dictionary + language menu + Intl date locale. Style rules in `src/locales/ko/STYLE.md` (no translationese; leave strings that need no translation out of the dictionary so English shows). | `src/locales/ko/*`, `src/lib/i18n.ts`, `src/components/{auth-button,app-shell,admin-activity}.tsx`, `src/components/admin/format.ts`, `src/lib/marketing-metadata.ts` |
 | Release script | `scripts/sanggi-release.sh` |
 

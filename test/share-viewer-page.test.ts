@@ -240,7 +240,7 @@ describe("/v/<token> rendering", () => {
     expect(frames).toHaveLength(1);
     expect(frames[0].src).toBe(`/api/preview/${site.slug}?share=${token}&v=${site.currentVersionId}`);
     // The sandbox is identical to the owner's page — in particular, no allow-same-origin.
-    expect(frames[0].sandbox).toBe("allow-forms allow-modals allow-scripts allow-popups allow-downloads");
+    expect(frames[0].sandbox).toBe("allow-forms allow-modals allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads");
 
     const text = textOf(tree);
     for (const forbidden of ["Edit", "Version history", "Share settings", "Save as a new site", "Rename", "Delete"]) {

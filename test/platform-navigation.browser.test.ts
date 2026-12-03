@@ -134,7 +134,7 @@ describe.skipIf(!process.env.E2E_CHROME)("platform links from opaque previews", 
         if (gesture !== "self") {
           expect(await frame.evaluate(() => window.origin)).toBe("null");
           expect(await frame.evaluate(() => { try { return !!parent.document; } catch { return false; } })).toBe(false);
-          expect(await page.$eval("iframe", el => el.getAttribute("sandbox"))).not.toMatch(/allow-same-origin|allow-popups-to-escape-sandbox/);
+          expect(await page.$eval("iframe", el => el.getAttribute("sandbox"))).not.toMatch(/allow-same-origin/);
         }
       } finally { await context.close(); }
     });
