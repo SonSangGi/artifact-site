@@ -91,6 +91,7 @@ export const pages: Messages = {
   "Protected content, visible after signing in · artifact-site": "보호된 콘텐츠, 로그인 후 볼 수 있음 · artifact-site",
   "Protected content, visible to invited members only · artifact-site": "보호된 콘텐츠, 초대된 멤버만 볼 수 있음 · artifact-site",
   "Protected content, passcode required · artifact-site": "보호된 콘텐츠, 암호 필요 · artifact-site",
+  "A document shared on artifact-site": "artifact-site에서 공유된 문서",
   "This link is no longer valid": "더 이상 유효하지 않은 링크입니다",
   "This share link does not exist, has been revoked, or has expired. Ask the person who shared it for a new link.":
     "이 공유 링크가 없거나 취소되었거나 만료되었습니다. 공유한 사람에게 새 링크를 요청하세요.",

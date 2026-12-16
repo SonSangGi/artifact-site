@@ -1,6 +1,16 @@
 import type { Messages } from "@/lib/i18n";
 
 export const agentGuide: Messages = {
+  // MCP Apps 미리보기
+  "Artifact preview": "아티팩트 미리보기",
+  "Refresh preview": "미리보기 새로고침",
+  "Open in Artifact Site": "Artifact Site에서 열기",
+  "Waiting for the artifact…": "아티팩트를 기다리는 중…",
+  "Loading preview…": "미리보기를 불러오는 중…",
+  "Processing the upload. Check its status to preview the finished artifact.": "업로드를 처리하고 있습니다. 상태를 확인한 뒤 완성된 아티팩트를 미리 보세요.",
+  "Open the full page to view this artifact.": "전체 페이지를 열어 아티팩트를 확인하세요.",
+  "Preview unavailable. Check access or refresh to try again.": "미리보기를 표시할 수 없습니다. 접근 권한을 확인하거나 새로고침하세요.",
+  "Preview access expired. Refresh to load more resources.": "미리보기 접근 권한이 만료되었습니다. 새로고침하면 나머지 리소스를 불러옵니다.",
   // 원격 MCP: 클라이언트에서 로그인(OAuth) 또는 토큰 붙여넣기
   "Authorization method": "인증 방식",
   "Sign in from the client": "클라이언트에서 로그인",
