@@ -43,7 +43,7 @@ import { resolvePublicBase } from "@/lib/publish-skill";
 import { getT } from "@/lib/i18n-server";
 import type { Translator } from "@/lib/i18n";
 import OfficialVersion from "@/components/official-version";
-import { DEFAULT_SHARE_DESCRIPTION, shareCard } from "@/lib/share-card";
+import { defaultShareDescription, shareCard } from "@/lib/share-card";
 import type { SharePolicy, Site, Version } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -126,7 +126,7 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
 
   const title = `${target.site.title} — artifact-site`;
   const description = share.policy === "public"
-    ? await artifactDescription(target.site, target.version) ?? t(DEFAULT_SHARE_DESCRIPTION)
+    ? await artifactDescription(target.site, target.version) ?? defaultShareDescription()
     : t(PROTECTED_DESCRIPTION[share.policy]);
 
   const base = resolvePublicBase(await headers());

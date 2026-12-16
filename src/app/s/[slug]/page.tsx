@@ -34,7 +34,7 @@ import { afterResponse } from "@/lib/after-response";
 import { getT } from "@/lib/i18n-server";
 import type { Translator } from "@/lib/i18n";
 import { headers } from "next/headers";
-import { DEFAULT_SHARE_DESCRIPTION, shareCard } from "@/lib/share-card";
+import { defaultShareDescription, shareCard } from "@/lib/share-card";
 
 export const dynamic = "force-dynamic";
 
@@ -108,7 +108,7 @@ export async function generateMetadata({ params, searchParams }: { params: Promi
   } catch {
     description = null;
   }
-  description ??= (await getT())(DEFAULT_SHARE_DESCRIPTION);
+  description ??= defaultShareDescription();
 
   const base = resolvePublicBase(bag);
   const url = `${base}/s/${slug}`;

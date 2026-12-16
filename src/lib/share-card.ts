@@ -3,11 +3,17 @@
  *  This adds a fixed brand image and a fallback description so the card always has a body.
  *  The image is static on purpose — it never reveals anything about the artifact itself. */
 import type { Metadata } from "next";
+import { translatorFor } from "@/lib/i18n";
 
 const CARD_IMAGE_PATH = "/brand/artifact-site-social.png";
 
-/** Shown when an artifact carries no description of its own (translated via the ko dictionary). */
-export const DEFAULT_SHARE_DESCRIPTION = "A document shared on artifact-site";
+const DEFAULT_SHARE_DESCRIPTION = "A document shared on artifact-site";
+
+/** Shown when an artifact carries no description of its own. Always Korean: link scrapers
+ *  (Slackbot etc.) send no Accept-Language, so the request locale would fall back to English. */
+export function defaultShareDescription(): string {
+  return translatorFor("ko")(DEFAULT_SHARE_DESCRIPTION);
+}
 
 export function shareCard({ base, url, title }: { base: string; url: string; title: string }): Pick<Metadata, "openGraph" | "twitter"> {
   const image = new URL(CARD_IMAGE_PATH, `${base}/`).toString();
