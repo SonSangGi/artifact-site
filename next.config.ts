@@ -34,6 +34,7 @@ const nextConfig: NextConfig = {
     "/for-agents.md": ["./src/content/publish-skill.md"],
     "/AGENTS.md": ["./src/content/agent-instructions.md"],
     "/llms.txt": ["./src/content/llms.txt"],
+    "/api/og/card": ["./src/assets/fonts/*.ttf"],
   },
 
   async headers() {

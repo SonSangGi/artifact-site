@@ -44,6 +44,7 @@ import { getT } from "@/lib/i18n-server";
 import type { Translator } from "@/lib/i18n";
 import OfficialVersion from "@/components/official-version";
 import { defaultShareDescription, shareCard } from "@/lib/share-card";
+import { translatorFor } from "@/lib/i18n";
 import type { SharePolicy, Site, Version } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -125,9 +126,15 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
   if (!target) return { title: t(DEAD_TITLE), description: null };
 
   const title = `${target.site.title} — artifact-site`;
+  const own = share.policy === "public" ? await artifactDescription(target.site, target.version) : null;
   const description = share.policy === "public"
-    ? await artifactDescription(target.site, target.version) ?? defaultShareDescription()
+    ? own ?? defaultShareDescription()
     : t(PROTECTED_DESCRIPTION[share.policy]);
+  // Card image: Korean regardless of the request locale (scrapers send none); protected shares
+  // show the title (already public via og:title) and a lock notice, never the artifact's text.
+  const card = share.policy === "public"
+    ? { title: target.site.title, text: own }
+    : { title: target.site.title, text: translatorFor("ko")(PROTECTED_DESCRIPTION[share.policy]).replace(/ · artifact-site$/, ""), locked: true };
 
   const base = resolvePublicBase(await headers());
   const url = `${base}/v/${token}`;
@@ -137,7 +144,7 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
     // og:/twitter: descriptions are left unset ON PURPOSE so Next derives them from the resolved
     // top-level one above — neither accepts null, and spelling `undefined` would read as "unset",
     // which inherits. Same reasoning as /s/[slug].
-    ...shareCard({ base, url, title }),
+    ...(await shareCard({ base, url, title, card })),
     alternates: { canonical: url },
     // Share links are for recipients, not search results. Public affects access, not indexing.
     robots: { index: false, follow: false },

@@ -26,6 +26,7 @@ const PUBLIC_PREFIXES = [
   "/_next/",
   "/vendor/",
   "/brand/", // public/brand (logo shown on the share page)
+  "/api/og/", // link-preview card images (signed; render only what share metadata already shows)
 ];
 
 const PUBLIC_EXACT = new Set(["/mcp", "/for-agents.md", "/AGENTS.md", "/llms.txt", "/robots.txt", "/favicon.ico", "/icon.png"]);

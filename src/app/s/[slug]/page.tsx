@@ -108,6 +108,7 @@ export async function generateMetadata({ params, searchParams }: { params: Promi
   } catch {
     description = null;
   }
+  const card = { title: view.site.title, text: description };
   description ??= defaultShareDescription();
 
   const base = resolvePublicBase(bag);
@@ -122,7 +123,7 @@ export async function generateMetadata({ params, searchParams }: { params: Promi
     // Neither openGraph nor twitter accepts null for description (only the top-level field does),
     // so both are left to derive from the resolved one above. Spelling `undefined` here instead
     // would be the same mistake in a different place: it reads as "unset", and unset inherits.
-    ...shareCard({ base, url, title }),
+    ...(await shareCard({ base, url, title, card })),
     alternates: { canonical: url },
     robots: { index: false, follow: false },
   };
