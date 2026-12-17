@@ -55,7 +55,9 @@ export async function readCard(p: string | null, sig: string | null): Promise<Ca
 }
 
 export async function shareCard({ base, url, title, card }: { base: string; url: string; title: string; card: CardContent }): Promise<Pick<Metadata, "openGraph" | "twitter">> {
-  const image = new URL(await cardPath(card), `${base}/`).toString();
+  // A card failure (e.g. the secret store unreachable) must never fail the page: use the static image.
+  const path = await cardPath(card).catch(() => "/brand/artifact-site-social.png");
+  const image = new URL(path, `${base}/`).toString();
   // og:/twitter: descriptions stay unset so Next derives them from the page's top-level one.
   return {
     openGraph: {
